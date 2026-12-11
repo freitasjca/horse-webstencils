@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Horse + WebStencils</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 800px; margin: 2rem auto; padding: 0 1rem; }
+    nav  { margin-bottom: 1.5rem; }
+    nav a { margin-right: 1rem; }
+    footer { margin-top: 2rem; color: #666; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a href="/">Home</a>
+    <a href="/person/alice">Person</a>
+    <a href="/about">About</a>
+  </nav>
+  @RenderBody
+  <footer>Horse + WebStencils demo</footer>
+</body>
+</html>
