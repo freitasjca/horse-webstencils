@@ -14,12 +14,30 @@ unit Horse.WebStencils;
 //    THorseWebStencilsView.ViewPath := TPath.Combine(AppPath, 'views');
 //
 //    // Inside a route handler:
-//    THorseWebStencilsView.Render(Res, 'home');                    // no data
-//    THorseWebStencilsView.Render(Res, 'users', LViewData, Req);   // with data
+//    THorseWebStencilsView.Render(Res, 'home');                              // no data
+//    THorseWebStencilsView.Render(Res, 'users', LViewData, Req);             // with data
+//    THorseWebStencilsView.Render(Res, 'admin', LViewData, Req, True, 'admin'); // logged-in
+//
+//  Template file resolution (@Import, @LayoutPage):
+//    OnFile is installed on every processor and resolves relative paths against
+//    ViewPath, with path-traversal containment.  A resolved path that escapes
+//    ViewPath is silently not handled (the processor then falls through to its
+//    internal default, which will likely fail - surfacing the attempt).
+//
+//  Per-request customisation (helpers, extra vars, event overrides):
+//    Set the class-wide OnProcessorConfigure hook once; it is invoked on every
+//    processor after the engine has configured it, BEFORE Content is called.
+//    Use it to:
+//      * register custom helper methods globally
+//        (see delphi-webstencils skill section 15 - note the double-checked
+//        lock discipline there; TBindingMethodsFactory is a global registry)
+//      * add per-request AddVar objects
+//      * override OnValue / OnFile / OnError
+//      * mutate LanguageId, DataVarDuplicates, DefaultFileExt
 //
 //  ViewData lifetime:
 //    TDictionary<string, TObject> is owned by the caller.  Objects added to
-//    it are bound with AddVar(..., owned=False), so the processor never frees
+//    it are bound with AddVar(..., Owned=False), so the processor never frees
 //    them.  Free the dictionary AND any objects you created after Render returns.
 // ============================================================================
 
@@ -37,13 +55,22 @@ uses
   System.Generics.Collections;
 
 type
+  THorseWebStencilsConfigureProc = reference to procedure(
+    const AProcessor: TWebStencilsProcessor);
+
   THorseWebStencilsView = class
   private
     class var FViewPath: string;
     class var FDefaultExtension: string;
+    class var FOnProcessorConfigure: THorseWebStencilsConfigureProc;
+    class var FInstance: THorseWebStencilsView;
     class function ResolveViewFile(const AViewName: string): string;
+    class function IsPathContained(const ABaseAbs, ACandidateAbs: string): Boolean;
+    procedure DoOnFile(Sender: TObject; const AFilename: string;
+      var AText: string; var AHandled: Boolean);
   public
     class constructor Create;
+    class destructor  Destroy;
 
     class property ViewPath: string
       read  FViewPath
@@ -53,21 +80,24 @@ type
       read  FDefaultExtension
       write FDefaultExtension;
 
-    // Render AViewName to an HTML string.
-    // AViewData: objects to expose in the template (not owned by the processor).
-    // ARequest:  optional — enables @LoginRequired / UserRoles in the template.
-    class function Content(
-      const AViewName: string;
-      const AViewData: TDictionary<string, TObject> = nil;
-      const ARequest:  THorseRequest                = nil): string;
+    class property OnProcessorConfigure: THorseWebStencilsConfigureProc
+      read  FOnProcessorConfigure
+      write FOnProcessorConfigure;
 
-    // Render AViewName and write directly to the response.
-    // Sets Content-Type: text/html and calls Res.Send.
+    class function Content(
+      const AViewName:     string;
+      const AViewData:     TDictionary<string, TObject> = nil;
+      const ARequest:      THorseRequest                = nil;
+      const AUserLoggedIn: Boolean                      = False;
+      const AUserRoles:    string                       = ''): string;
+
     class procedure Render(
-      const AResponse: THorseResponse;
-      const AViewName: string;
-      const AViewData: TDictionary<string, TObject> = nil;
-      const ARequest:  THorseRequest                = nil);
+      const AResponse:     THorseResponse;
+      const AViewName:     string;
+      const AViewData:     TDictionary<string, TObject> = nil;
+      const ARequest:      THorseRequest                = nil;
+      const AUserLoggedIn: Boolean                      = False;
+      const AUserRoles:    string                       = '');
   end;
 
 implementation
@@ -78,28 +108,88 @@ class constructor THorseWebStencilsView.Create;
 begin
   FViewPath         := 'views';
   FDefaultExtension := 'html';
+  FInstance         := THorseWebStencilsView.Create;
+end;
+
+class destructor THorseWebStencilsView.Destroy;
+begin
+  FInstance.Free;
+  FInstance := nil;
+end;
+
+class function THorseWebStencilsView.IsPathContained(
+  const ABaseAbs, ACandidateAbs: string): Boolean;
+var
+  LBase: string;
+begin
+  LBase := ABaseAbs;
+  if (LBase <> '') and (LBase[Length(LBase)] <> TPath.DirectorySeparatorChar) then
+    LBase := LBase + TPath.DirectorySeparatorChar;
+  Result := ACandidateAbs.StartsWith(LBase, {IgnoreCase=}True);
 end;
 
 class function THorseWebStencilsView.ResolveViewFile(
   const AViewName: string): string;
 var
-  LBase: string;
+  LBase:    string;
+  LBaseAbs: string;
 begin
   LBase := TPath.Combine(FViewPath, AViewName);
   if TPath.GetExtension(LBase) = '' then
-    Result := TPath.ChangeExtension(LBase, FDefaultExtension)
+    LBase := TPath.ChangeExtension(LBase, FDefaultExtension);
+
+  Result   := TPath.GetFullPath(LBase);
+  LBaseAbs := TPath.GetFullPath(FViewPath);
+
+  if not IsPathContained(LBaseAbs, Result) then
+    raise EHorseException.New
+      .Status(THTTPStatus.InternalServerError)
+      .Error(Format('WebStencils view path escapes ViewPath: %s', [AViewName]));
+end;
+
+procedure THorseWebStencilsView.DoOnFile(Sender: TObject; const AFilename: string;
+  var AText: string; var AHandled: Boolean);
+var
+  LViewPathAbs: string;
+  LResolved:    string;
+  LFullPath:    string;
+begin
+  AHandled := False;
+  if AFilename = '' then
+    Exit;
+
+  LViewPathAbs := TPath.GetFullPath(FViewPath);
+
+  LResolved := AFilename;
+  if TPath.GetExtension(LResolved) = '' then
+    LResolved := TPath.ChangeExtension(LResolved, FDefaultExtension);
+
+  if TPath.IsRelativePath(LResolved) then
+    LFullPath := TPath.GetFullPath(TPath.Combine(LViewPathAbs, LResolved))
   else
-    Result := LBase;
+    LFullPath := TPath.GetFullPath(LResolved);
+
+  if not IsPathContained(LViewPathAbs, LFullPath) then
+    Exit;
+
+  if not TFile.Exists(LFullPath) then
+    Exit;
+
+  AText    := TFile.ReadAllText(LFullPath, TEncoding.UTF8);
+  AHandled := True;
 end;
 
 class function THorseWebStencilsView.Content(
-  const AViewName: string;
-  const AViewData: TDictionary<string, TObject>;
-  const ARequest:  THorseRequest): string;
+  const AViewName:     string;
+  const AViewData:     TDictionary<string, TObject>;
+  const ARequest:      THorseRequest;
+  const AUserLoggedIn: Boolean;
+  const AUserRoles:    string): string;
 var
   LViewFile:  string;
   LProcessor: TWebStencilsProcessor;
   LPair:      TPair<string, TObject>;
+  LConfigure: THorseWebStencilsConfigureProc;
 begin
   LViewFile := ResolveViewFile(AViewName);
 
@@ -108,18 +198,26 @@ begin
       .Status(THTTPStatus.InternalServerError)
       .Error(Format('WebStencils view not found: %s', [LViewFile]));
 
+  LConfigure := FOnProcessorConfigure;
+
   LProcessor := TWebStencilsProcessor.Create(nil);
   try
     LProcessor.InputFileName := LViewFile;
-    LProcessor.PathTemplate  := FViewPath;
+    LProcessor.OnFile        := FInstance.DoOnFile;
 
     if ARequest <> nil then
       LProcessor.WebRequest := ARequest.RawWebRequest;
+
+    LProcessor.UserLoggedIn := AUserLoggedIn;
+    LProcessor.UserRoles    := AUserRoles;
 
     if Assigned(AViewData) then
       for LPair in AViewData do
         if Assigned(LPair.Value) then
           LProcessor.AddVar(LPair.Key, LPair.Value, False);
+
+    if Assigned(LConfigure) then
+      LConfigure(LProcessor);
 
     try
       Result := LProcessor.Content;
@@ -137,12 +235,15 @@ begin
 end;
 
 class procedure THorseWebStencilsView.Render(
-  const AResponse: THorseResponse;
-  const AViewName: string;
-  const AViewData: TDictionary<string, TObject>;
-  const ARequest:  THorseRequest);
+  const AResponse:     THorseResponse;
+  const AViewName:     string;
+  const AViewData:     TDictionary<string, TObject>;
+  const ARequest:      THorseRequest;
+  const AUserLoggedIn: Boolean;
+  const AUserRoles:    string);
 begin
-  AResponse.ContentType('text/html').Send(Content(AViewName, AViewData, ARequest));
+  AResponse.ContentType('text/html').Send(
+    Content(AViewName, AViewData, ARequest, AUserLoggedIn, AUserRoles));
 end;
 
 end.

@@ -62,6 +62,37 @@ begin
     begin
       THorseWebStencilsView.Render(Res, 'index', nil, Req);
     end);
+
+  // Admin route — drives the @LoginRequired probes.  Query params let the
+  // gate script flip the session state without needing a real auth backend:
+  //   /admin?logged=0            — not logged in → EWebStencilsLoginRequired
+  //   /admin?logged=1&role=user  — logged but wrong role → EWebStencilsLoginRequired
+  //   /admin?logged=1&role=admin — logged + correct role → 200 with admin content
+  THorse.Get('/admin',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LLoggedIn: Boolean;
+      LRoles:    string;
+    begin
+      LLoggedIn := Req.Query['logged'] = '1';
+      LRoles    := Req.Query['role'];
+      THorseWebStencilsView.Render(Res, 'admin', nil, Req, LLoggedIn, LRoles);
+    end);
+
+  // View route — the view name comes straight from the query string so the
+  // gate can probe the path-traversal reject in ResolveViewFile with a
+  // `?name=../something` payload.  Defaults to 'about' when the query is
+  // empty so the route has a happy path for manual exploration too.
+  THorse.Get('/view',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LView: string;
+    begin
+      LView := Req.Query['name'];
+      if LView = '' then
+        LView := 'about';
+      THorseWebStencilsView.Render(Res, LView);
+    end);
 end;
 
 begin
