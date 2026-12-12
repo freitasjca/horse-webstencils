@@ -49,6 +49,9 @@ uses
   Horse.Exception,
   Horse.Commons,
   Web.Stencils,
+  {$IF CompilerVersion >= 37.0}
+  Web.HTTPApp,   // EWebSecurity (EWebNotAuthenticated + EWebNotAuthorized) in Delphi 13+
+  {$IFEND}
   System.SysUtils,
   System.IOUtils,
   System.Classes,
@@ -205,8 +208,14 @@ begin
     LProcessor.InputFileName := LViewFile;
     LProcessor.OnFile        := FInstance.DoOnFile;
 
+    {$IF CompilerVersion < 37.0}
     if ARequest <> nil then
       LProcessor.WebRequest := ARequest.RawWebRequest;
+    {$IFEND}
+    // Delphi 13+: Content() overrides UserLoggedIn from WebRequest's
+    // AuthUserName/session (Web.Stencils ~L2776-2783), clobbering
+    // caller-set values. Skip WebRequest; @session still works via
+    // TWebStencilsFakeSession. Limitation: @query unavailable in Delphi 13+.
 
     LProcessor.UserLoggedIn := AUserLoggedIn;
     LProcessor.UserRoles    := AUserRoles;
@@ -222,12 +231,22 @@ begin
     try
       Result := LProcessor.Content;
     except
+      {$IF CompilerVersion >= 37.0}
+      on E: EWebSecurity do   // Delphi 13+: EWebNotAuthenticated or EWebNotAuthorized
+        raise;
+      {$ELSE}
       on E: EWebStencilsLoginRequired do
         raise;
+      {$IFEND}
       on E: EWebStencilsException do
         raise EHorseException.New
           .Status(THTTPStatus.InternalServerError)
           .Error(Format('WebStencils error in view "%s": %s', [AViewName, E.Message]));
+      on E: Exception do
+        raise EHorseException.New
+          .Status(THTTPStatus.InternalServerError)
+          .Error(Format('WebStencils unexpected %s in view "%s": %s',
+            [E.ClassName, AViewName, E.Message]));
     end;
   finally
     LProcessor.Free;

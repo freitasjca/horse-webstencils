@@ -88,6 +88,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# --- Helper: working-set in KB for the running server exe --------------------
+# Uses the image name via tasklist.exe /FO CSV, so it does not need a Windows
+# PID. Returns 0 when the process is not found or the reading fails (allowing
+# callers to skip delta analysis rather than hard-fail).
+ws_kb() {
+  local line ws
+  # /FO CSV /NH: machine-readable, no header. grep '"' filters the "INFO: no
+  # tasks" line tasklist.exe emits when no process matches the filter.
+  line=$(tasklist.exe /FI "IMAGENAME eq basic_webstencils.exe" /FO CSV /NH 2>/dev/null \
+         | tr -d '\r' | grep '"' | head -1)
+  [[ -z "$line" ]] && { echo "0"; return; }
+  # 5th CSV field is "NN,NNN K"; extract digits only (strip commas + unit).
+  ws=$(echo "$line" | sed 's/.*"\([0-9,]*\) K".*/\1/' | tr -d ',')
+  echo "${ws:-0}"
+}
+
 # --- Prerequisites -----------------------------------------------------------
 # curl.exe (the Windows binary, not WSL's curl) because the sample is a Windows
 # console app and WSL2 NAT mode isolates its loopback from Windows's. curl.exe
@@ -368,7 +384,89 @@ POST_CODE=$(curl.exe -sS -o NUL -w '%{http_code}' "$BASE/about" | tr -d '\r')
   || fail "probe 10 — server unhealthy after 50-request burst (post-burst /about = HTTP $POST_CODE)"
 echo "PASS probe 10: 50/50 concurrent /person/aliceN requests returned 200 and server still healthy"
 
-# --- Summary -----------------------------------------------------------------echo "---"
+# --- Probe 11: sustained-load memory profile ---------------------------------
+# 500 serial GETs; working-set measured before and after via tasklist.exe.
+# Hard-fails only on catastrophic growth (>50 MB = ~100 KB/req). Warns
+# above 5 MB. Does not replace a full Delphi profiler; catches runaway leaks.
+#
+# Serial execution (-P 1) is deliberate: parallel requests can mask per-request
+# leaks that the runtime GC would otherwise have freed in-between.
+SUSTAINED_N=500
+SUSTAINED_FAIL_KB=51200     # 50 MB hard-fail threshold
+SUSTAINED_WARN_KB=5120      # 5 MB soft-warn threshold
+SUSTAINED_VERDICT="SKIP (working-set unavailable)"
+WS_BEFORE=0
+WS_AFTER=0
+WS_DELTA=0
+
+echo "probe 11: sustained-load memory profile (${SUSTAINED_N} serial GETs)..."
+
+# Warm up 20 requests so runtime libraries and template caches stabilise
+# before we take the baseline memory reading.
+echo "  warm-up: 20 requests (not measured)..."
+for i in $(seq 1 20); do
+  curl.exe -sS -o NUL -w '' "$BASE/person/alice${i}" 2>/dev/null | tr -d '\r' || true
+done
+
+WS_BEFORE=$(ws_kb)
+if [[ "$WS_BEFORE" -gt "0" ]]; then
+  echo "  baseline working-set: ${WS_BEFORE} KB"
+else
+  echo "  WARNING: could not read working-set via tasklist.exe — delta analysis will be skipped"
+fi
+
+# Serial sustained run.
+SUS_LOG="$OUT_WSL/sustained.log"
+echo "  firing ${SUSTAINED_N} serial requests..."
+seq 1 ${SUSTAINED_N} \
+  | xargs -I{} -P 1 -n1 bash -c \
+    'curl.exe -sS -o NUL -w "%{http_code}\n" "'"$BASE"'/person/alice{}" 2>/dev/null | tr -d "\r"' \
+  > "$SUS_LOG" || true
+
+SUS_TOTAL=$(wc -l < "$SUS_LOG" | tr -d ' ')
+SUS_OK=$(grep -c '^200$' "$SUS_LOG" || true)
+SUS_OK=${SUS_OK:-0}
+
+if [[ "$SUS_TOTAL" != "$SUSTAINED_N" ]]; then
+  fail "probe 11 — expected ${SUSTAINED_N} responses, got ${SUS_TOTAL}"
+fi
+if [[ "$SUS_OK" != "$SUSTAINED_N" ]]; then
+  echo "--- $SUS_LOG (non-200 lines) ---" >&2
+  grep -v '^200$' "$SUS_LOG" >&2 || true
+  fail "probe 11 — ${SUS_OK}/${SUSTAINED_N} returned 200 during sustained run"
+fi
+
+# Post-run memory reading and delta analysis.
+WS_AFTER=$(ws_kb)
+if [[ "$WS_BEFORE" -gt "0" && "$WS_AFTER" -gt "0" ]]; then
+  echo "  final working-set:    ${WS_AFTER} KB"
+  WS_DELTA=$(( WS_AFTER - WS_BEFORE ))
+  if [[ "$WS_DELTA" -lt "0" ]]; then
+    # Negative delta = OS paged memory back; treat as no growth.
+    WS_DELTA=0
+  fi
+  WS_PER_REQ_TENTHS=$(( WS_DELTA * 10 / SUSTAINED_N ))
+  echo "  delta: ${WS_DELTA} KB over ${SUSTAINED_N} requests ($(( WS_PER_REQ_TENTHS / 10 )).$(( WS_PER_REQ_TENTHS % 10 )) KB/req)"
+  if [[ "$WS_DELTA" -gt "$SUSTAINED_FAIL_KB" ]]; then
+    fail "probe 11 — working-set grew ${WS_DELTA} KB ($((WS_DELTA / 1024)) MB) over ${SUSTAINED_N} requests — likely leak. Threshold: $((SUSTAINED_FAIL_KB / 1024)) MB."
+  elif [[ "$WS_DELTA" -gt "$SUSTAINED_WARN_KB" ]]; then
+    echo "  WARNING: growth of ${WS_DELTA} KB ($((WS_DELTA / 1024)) MB) is above the soft ${SUSTAINED_WARN_KB} KB threshold — investigate with a Delphi profiler."
+    SUSTAINED_VERDICT="PASS (growth noted, see above)"
+  else
+    SUSTAINED_VERDICT="PASS"
+  fi
+else
+  SUSTAINED_VERDICT="PASS (correctness only — working-set unavailable)"
+fi
+
+# Post-burst health check.
+POST_SUS_CODE=$(curl.exe -sS -o NUL -w '%{http_code}' "$BASE/about" | tr -d '\r')
+[[ "$POST_SUS_CODE" == "200" ]] \
+  || fail "probe 11 — server unhealthy after sustained run (/about = HTTP ${POST_SUS_CODE})"
+echo "PASS probe 11: ${SUSTAINED_N}/${SUSTAINED_N} serial requests 200; WS delta ${WS_DELTA} KB; ${SUSTAINED_VERDICT}"
+
+# --- Summary -----------------------------------------------------------------
+echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 echo "  probe  1 @LayoutPage via OnFile       : PASS"
 echo "  probe  2 @AddVar + RTTI               : PASS"
@@ -380,5 +478,6 @@ echo "  probe  7 path-traversal reject        : PASS"
 echo "  probe  8 OnProcessorConfigure fires   : PASS"
 echo "  probe  9 context escape findings      : (see per-context lines above)"
 echo "  probe 10 concurrency smoke (50 reqs)  : PASS"
+echo "  probe 11 sustained load (500 serial)  : ${SUSTAINED_VERDICT}"
 echo "PASS"
 exit 0
