@@ -6,7 +6,7 @@ Server-side HTML templating for the [Horse](https://github.com/HashLoad/horse) w
 
 | Requirement | Detail |
 |---|---|
-| RAD Studio | Delphi 12.2 Athens or newer. WebStencils first ships in the 12.2 cycle; Delphi 13 Florence has not yet been verified against this package. |
+| RAD Studio | Delphi 12.2 Athens Update 2 or Delphi 13 Florence (both verified). WebStencils first ships in the 12.2 cycle. |
 | Edition | Professional, Enterprise, or Architect — **not Community Edition** (Community does not ship WebStencils). |
 | Horse | `>= 3.3.0` (declared in `boss.json`). |
 | FPC / Lazarus | Not supported. `Web.Stencils` is a Delphi-only RTL unit. |
@@ -214,17 +214,39 @@ Set `ViewPath` to the `views/` root. Relative `@Import` and `@LayoutPage` names 
 
 ## `@LoginRequired`
 
-`@LoginRequired` raises `EWebStencilsLoginRequired` (a subclass of `EWebStencilsException`) when `UserLoggedIn=False`. `@LoginRequired(rolename)` additionally raises when the role is not present in `UserRoles` (comma-separated). `THorseWebStencilsView.Content` re-raises `EWebStencilsLoginRequired` unchanged so your route handler can redirect:
+`@LoginRequired` raises when `UserLoggedIn=False`; `@LoginRequired(rolename)` additionally raises when the role is not present in `UserRoles` (comma-separated). `THorseWebStencilsView.Content` re-raises the auth exception unchanged so your route handler can redirect.
+
+The exception class differs by compiler version:
+
+| Version | Exception class | Unit |
+|---|---|---|
+| Delphi 12.2 (CV 36.x) | `EWebStencilsLoginRequired` | `Web.Stencils` |
+| Delphi 13+ (CV ≥ 37.0) | `EWebNotAuthenticated` (not logged in) or `EWebNotAuthorized` (wrong role) | `Web.HTTPApp` |
+
+Portable redirect handler:
 
 ```pascal
+uses
+  {$IF CompilerVersion >= 37.0}
+  Web.HTTPApp,   // EWebSecurity
+  {$ELSE}
+  Web.Stencils,  // EWebStencilsLoginRequired
+  {$IFEND}
+  ...;
+
 try
   THorseWebStencilsView.Render(
     Res, 'admin', LViewData, Req,
     {AUserLoggedIn=}SessionIsLoggedIn,
     {AUserRoles=}   SessionRoles);
 except
+  {$IF CompilerVersion >= 37.0}
+  on E: EWebSecurity do          // EWebNotAuthenticated or EWebNotAuthorized
+    Res.RedirectTo('/login');
+  {$ELSE}
   on E: EWebStencilsLoginRequired do
     Res.RedirectTo('/login');
+  {$IFEND}
 end;
 ```
 
@@ -243,7 +265,7 @@ Open `basic_webstencils.dpr` in Delphi, build, and run. Templates are served fro
 
 ## Live HTTP gate
 
-`tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with seven probes:
+`tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with eleven probes:
 
 1. `@LayoutPage` resolves through the engine's `OnFile` handler
 2. `@AddVar` + RTTI property interpolation
@@ -252,18 +274,50 @@ Open `basic_webstencils.dpr` in Delphi, build, and run. Templates are served fro
 5. `@LoginRequired(role)` raises on role mismatch
 6. `@LoginRequired(role)` passes on role match
 7. `ResolveViewFile` refuses a `../`-style traversal
+8. `OnProcessorConfigure` hook fires per request
+9. HTML-entity escape across five output contexts (HTML text, attribute, URL, `<script>`, `<style>`)
+10. 50 concurrent requests (race-crash smoke)
+11. 500 serial requests with working-set memory profile (leak check)
 
-Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the script uses `curl.exe` so it works regardless of WSL2 networking mode. All seven probes pass against Delphi 12.2 Win32 (2026-12-12).
+Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the script uses `curl.exe` so it works regardless of WSL2 networking mode. All 11 probes pass on both Delphi 12.2 Win32 and Delphi 13 Florence Win32 (2026-12-12).
 
 ## Status
 
 | Check | Result |
 |---|---|
 | Compiles on Delphi 12.2 Win32 | ✅ Verified |
-| Compiles on Delphi 13 Florence | Not yet verified |
-| 7-probe live HTTP gate (12.2 Win32) | ✅ 7/7 PASS |
+| Compiles on Delphi 13 Florence Win32 | ✅ Verified |
+| 11-probe live HTTP gate (12.2 Win32) | ✅ 11/11 PASS |
+| 11-probe live HTTP gate (13 Florence Win32) | ✅ 11/11 PASS |
 | In-process unit tests | Not yet added |
-| Thread safety under concurrent load | Not yet exercised |
+| Thread safety under sustained concurrent load | Not yet exercised |
+
+## Roadmap
+
+Items planned but not yet implemented:
+
+- **`@query` variables on Delphi 13 Florence** — `@query.param` template variables
+  are unavailable when `WebRequest` is not assigned (which is required on Delphi 13
+  to prevent the engine from overriding `UserLoggedIn`). Enabling `@query` support on
+  Delphi 13 requires integrating `ProcessorRequest`, the new Delphi 13 HTTP pipeline
+  object introduced in `Web.Stencils`.
+
+- **Session middleware integration** — auth state is currently passed explicitly via
+  `AUserLoggedIn`/`AUserRoles` parameters on every `Render`/`Content` call. A thin
+  adapter that reads from a Horse-compatible session store (e.g. horse-jwt or a custom
+  session middleware) and populates these values automatically would remove the
+  per-call boilerplate for apps that have a session layer.
+
+- **`TWebStencilsEngine` shared-config pattern** — custom helper methods registered
+  via `OnProcessorConfigure` run once per request, re-registering the same helpers on
+  every `TWebStencilsProcessor` instance. `TWebStencilsEngine` is a Delphi 13 object
+  that holds shared configuration; wiring it in would let helpers register once at
+  startup and be reused across requests.
+
+- **`@AddPage`, `@ExtraHeader`, `@RenderHeader`, `@RenderPages`, `@Scaffolding`
+  directives** — these directives exist in the WebStencils source but are not covered
+  by the sample or the live HTTP gate. No runtime-validated documentation for these
+  constructs exists yet.
 
 ## License
 
