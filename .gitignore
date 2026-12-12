@@ -100,4 +100,4 @@ boss-lock.json
 
 # horse-webstencils gate run artefacts (tests/run-http-gate.sh)
 tests/.gate-*
-tests/last-xss-probe.html
+tests/last-*-probe.html

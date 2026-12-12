@@ -287,15 +287,98 @@ echo "$BODY" | grep -q 'escapes ViewPath' \
   || fail "probe 7 — 500 body did not contain 'escapes ViewPath'; traversal guard may have fired a different error path"
 echo "PASS probe 7: /view?name=../../Windows/win.ini blocked by ResolveViewFile containment check"
 
-# --- Summary -----------------------------------------------------------------
-echo "---"
+# --- Probe 8: OnProcessorConfigure hook fires per-request --------------------
+# The sample registers a hook that AddVar's a module-level sentinel object
+# whose Marker property contains a value only this program emits.  If the
+# body contains the marker, the hook ran before Content on this request.
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\sentinel.html" -w '%{http_code}' "$BASE/sentinel" | tr -d '\r')
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 8 — GET /sentinel returned HTTP $HTTP_CODE (expected 200)"
+grep -q 'HOOK_ACTIVE_c0ffee' "$OUT_WSL/sentinel.html" \
+  || fail "probe 8 — /sentinel missing the hook marker; OnProcessorConfigure is NOT firing (or AddVar inside the hook isn't reaching the template)"
+echo "PASS probe 8: /sentinel renders the OnProcessorConfigure-added @hookSentinel.Marker"
+
+# --- Probe 9: context-specific escaping measurement --------------------------
+# One template renders @holder.Value in five positions.  Payload is `evil"xss`
+# (URL-encoded: evil%22xss).  For each position the probe reports whether the
+# `"` was escaped to `&quot;` (SAFE in that context) or left raw (POTENTIALLY
+# UNSAFE — varies by context, since browsers do not HTML-decode inside <script>
+# or <style>, so raw `"` still breaks the JS/CSS literal).
+PAYLOAD='evil%22xss'
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\escapes.html" -w '%{http_code}' "$BASE/escapes?text=$PAYLOAD" | tr -d '\r')
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 9 — GET /escapes?text=$PAYLOAD returned HTTP $HTTP_CODE (expected 200)"
+KEEP9="$HERE/last-escape-probe.html"
+cp "$OUT_WSL/escapes.html" "$KEEP9" 2>/dev/null && echo "probe 9 body saved to $KEEP9" || true
+
+classify_ctx() {
+  local ALINE="$1"
+  local ALABEL="$2"
+  if echo "$ALINE" | grep -q 'evil&quot;xss'; then
+    echo "  $ALABEL : ESCAPED (contains &quot;)"
+  elif echo "$ALINE" | grep -q 'evil"xss'; then
+    echo "  $ALABEL : RAW (contains literal \")"
+  else
+    echo "  $ALABEL : UNKNOWN (neither &quot; nor raw \" found) — inspect $KEEP9"
+  fi
+}
+
+CTX_HTML_LINE=$(grep 'id="ctx-html"' "$OUT_WSL/escapes.html" || true)
+CTX_ATTR_LINE=$(grep 'id="ctx-attr"' "$OUT_WSL/escapes.html" || true)
+CTX_URL_LINE=$(grep  'id="ctx-url"'  "$OUT_WSL/escapes.html" || true)
+CTX_JS_LINE=$(grep   'JS_VAR'        "$OUT_WSL/escapes.html" || true)
+CTX_CSS_LINE=$(grep  'content:'      "$OUT_WSL/escapes.html" || true)
+
+echo "PROBE 9 FINDINGS (context-specific escape of '\"' in @holder.Value):"
+classify_ctx "$CTX_HTML_LINE" "HTML text   (<p>...)"
+classify_ctx "$CTX_ATTR_LINE" "HTML attr   (title=\"...\")"
+classify_ctx "$CTX_URL_LINE"  "URL href    (href=\"?q=...\")"
+classify_ctx "$CTX_JS_LINE"   "JavaScript  (<script>var=\"...\")"
+classify_ctx "$CTX_CSS_LINE"  "CSS content (<style>.c{content:\"...\"})"
+
+# The probe itself passes on HTTP 200 + a rendered body; the findings are
+# informational — see the lines above for which contexts escape.
+echo "PASS probe 9: /escapes rendered; per-context escape findings above"
+
+# --- Probe 10: concurrency smoke — many parallel requests, all must return 200
+# Fires 50 requests across the Indy worker threads via xargs -P 20.  Catches
+# race-crashes (the server exiting or returning garbage) but does NOT prove
+# the absence of leaks; that needs an external profiler.  The server stays up
+# for subsequent probes, so this runs after the auth / traversal probes.
+echo "probe 10: firing 50 parallel GETs via xargs -P 20..."
+CONC_LOG="$OUT_WSL/concurrency.log"
+seq 1 50 \
+  | xargs -I{} -P 20 -n1 bash -c 'curl.exe -sS -o NUL -w "%{http_code}\n" "'"$BASE"'/person/alice{}" 2>/dev/null | tr -d "\r"' \
+  > "$CONC_LOG" || true
+
+CONC_TOTAL=$(wc -l < "$CONC_LOG" | tr -d ' ')
+CONC_OK=$(grep -c '^200$' "$CONC_LOG" || true)
+CONC_OK=${CONC_OK:-0}
+if [[ "$CONC_TOTAL" != "50" ]]; then
+  fail "probe 10 — expected 50 responses, got $CONC_TOTAL (xargs or server misbehaved; see $CONC_LOG)"
+fi
+if [[ "$CONC_OK" != "50" ]]; then
+  echo "--- $CONC_LOG (non-200 lines) ---" >&2
+  grep -v '^200$' "$CONC_LOG" >&2 || true
+  fail "probe 10 — $CONC_OK/50 returned 200; concurrency exposed a race or Indy worker crash"
+fi
+# Verify the server is still responsive AFTER the burst.
+POST_CODE=$(curl.exe -sS -o NUL -w '%{http_code}' "$BASE/about" | tr -d '\r')
+[[ "$POST_CODE" == "200" ]] \
+  || fail "probe 10 — server unhealthy after 50-request burst (post-burst /about = HTTP $POST_CODE)"
+echo "PASS probe 10: 50/50 concurrent /person/aliceN requests returned 200 and server still healthy"
+
+# --- Summary -----------------------------------------------------------------echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
-echo "  probe 1 @LayoutPage via OnFile       : PASS"
-echo "  probe 2 @AddVar + RTTI               : PASS"
-echo "  probe 3 HTML-escape finding          : $SEC_FINDING"
-echo "  probe 4 @LoginRequired not-logged-in : PASS"
-echo "  probe 5 @LoginRequired(role) wrong   : PASS"
-echo "  probe 6 @LoginRequired(role) correct : PASS"
-echo "  probe 7 path-traversal reject        : PASS"
+echo "  probe  1 @LayoutPage via OnFile       : PASS"
+echo "  probe  2 @AddVar + RTTI               : PASS"
+echo "  probe  3 HTML-text escape             : $SEC_FINDING"
+echo "  probe  4 @LoginRequired not-logged-in : PASS"
+echo "  probe  5 @LoginRequired(role) wrong   : PASS"
+echo "  probe  6 @LoginRequired(role) correct : PASS"
+echo "  probe  7 path-traversal reject        : PASS"
+echo "  probe  8 OnProcessorConfigure fires   : PASS"
+echo "  probe  9 context escape findings      : (see per-context lines above)"
+echo "  probe 10 concurrency smoke (50 reqs)  : PASS"
 echo "PASS"
 exit 0

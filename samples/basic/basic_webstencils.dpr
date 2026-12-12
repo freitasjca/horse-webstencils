@@ -7,6 +7,7 @@ uses
   System.SysUtils,
   System.IOUtils,
   System.Generics.Collections,
+  Web.Stencils,
   Horse,
   Horse.WebStencils;
 
@@ -21,6 +22,23 @@ type
     property Email: string  read FEmail write FEmail;
     property Age:   Integer read FAge   write FAge;
   end;
+
+  THookSentinel = class
+  private
+    FMarker: string;
+  public
+    property Marker: string read FMarker write FMarker;
+  end;
+
+  TTextHolder = class
+  private
+    FValue: string;
+  public
+    property Value: string read FValue write FValue;
+  end;
+
+var
+  GSentinel: THookSentinel;
 
 procedure RegisterRoutes;
 begin
@@ -93,9 +111,59 @@ begin
         LView := 'about';
       THorseWebStencilsView.Render(Res, LView);
     end);
+
+  // Sentinel route — proves OnProcessorConfigure fires per-request.  The hook
+  // registered in the main block AddVar's the global GSentinel; the template
+  // renders @hookSentinel.Marker.  If the body contains the marker string,
+  // the hook ran before Content.
+  THorse.Get('/sentinel',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    begin
+      THorseWebStencilsView.Render(Res, 'sentinel');
+    end);
+
+  // Escape-contexts route — renders the same @holder.Value in HTML text,
+  // HTML attribute, URL, inline JavaScript, and inline CSS positions.  The
+  // gate's context-escape probe inspects the body to find out which contexts
+  // escape a `"` character and which leave it raw.
+  THorse.Get('/escapes',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LHolder:   TTextHolder;
+      LViewData: TDictionary<string, TObject>;
+    begin
+      LHolder := TTextHolder.Create;
+      try
+        LHolder.Value := Req.Query['text'];
+        LViewData := TDictionary<string, TObject>.Create;
+        try
+          LViewData.Add('holder', LHolder);
+          THorseWebStencilsView.Render(Res, 'escape-contexts', LViewData);
+        finally
+          LViewData.Free;
+        end;
+      finally
+        LHolder.Free;
+      end;
+    end);
 end;
 
 begin
+  // Instantiate the hook sentinel BEFORE registering the hook or starting
+  // THorse.Listen.  The marker is a value only this program emits so the
+  // gate's assertion on the response body is tight.  Object leaks on
+  // shutdown — acceptable for a demo; the OS reclaims memory on exit.
+  GSentinel := THookSentinel.Create;
+  GSentinel.Marker := 'HOOK_ACTIVE_c0ffee';
+
+  // Register a per-request configuration hook.  Runs after the engine has
+  // installed OnFile and set UserLoggedIn/UserRoles, and before Content.
+  THorseWebStencilsView.OnProcessorConfigure :=
+    procedure(const AProcessor: TWebStencilsProcessor)
+    begin
+      AProcessor.AddVar('hookSentinel', GSentinel, {Owned=}False);
+    end;
+
   THorseWebStencilsView.ViewPath :=
     TPath.Combine(ExtractFilePath(ParamStr(0)), 'views');
 

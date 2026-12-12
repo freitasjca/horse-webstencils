@@ -1,0 +1,8 @@
+@layoutpage layout
+<h1>Escape contexts</h1>
+<p id="ctx-html">@holder.Value</p>
+<a id="ctx-attr" title="@holder.Value">attr</a>
+<a id="ctx-url" href="/search?q=@holder.Value">url</a>
+<script id="ctx-js">var JS_VAR = "@holder.Value";</script>
+<style id="ctx-css">.marker::after { content: "@holder.Value"; }</style>
+<p id="done">end</p>
