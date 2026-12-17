@@ -3,6 +3,59 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.1] - 2026-12-17
+
+### Added
+
+- **`ABeforeRender` trailing parameter on `Render` / `Content`** — optional
+  `THorseWebStencilsConfigureProc` (same type as `OnProcessorConfigure`) that
+  fires immediately before `TWebStencilsProcessor.Content`. Ordering is
+  class-hook first, per-call hook second, so route-local mutations win over
+  app-wide defaults. Use for route-scoped `AddVar` bindings, per-request
+  property tweaks (e.g. `LanguageId` from an `Accept-Language` header), or
+  temporary `OnError` overrides without touching the global hook. Existing
+  call sites compile unchanged — the parameter defaults to `nil`.
+- **`GET /version` route in `basic_webstencils`** — returns the Delphi
+  version baked in at compile time (`Delphi 12.x Athens (CV 36.0)` or
+  `Delphi 13 Florence (CV 37.0)`). The gate queries it before any functional
+  probe so each run log self-documents the toolchain that produced the exe.
+- **`GET /before-render?tag=X` sample route** — demonstrates the per-call
+  hook. The handler passes an anonymous procedure as the trailing
+  `BeforeRender` argument; the closure `AddVar`s a `TBeforeRenderMarker`
+  so the template can render `@br.Marker` with route-scoped state.
+- **Gate grown to 15 probes** — probe 15 asserts the `ABeforeRender` closure
+  fires AND the class-level `OnProcessorConfigure` still fires on the same
+  request (both markers present in the body).
+- **FPC build-time guard** — `{$IFDEF FPC} {$FATAL ...} {$ENDIF}` at the top
+  of `Horse.WebStencils.pas` and `Horse.WebStencils.Helpers.pas` halts FPC
+  compilation with a clear "Delphi-only; no FPC/Lazarus equivalent" message
+  instead of letting FPC fail with a cryptic missing-unit error on
+  `Web.Stencils` / `REST.Json` / `System.Bindings.Methods`.
+- **`THorseWebStencilsView.AddLookupVar` (Delphi 13 Florence only)** — thin
+  wrapper over D13's new `TWebStencilsProcessor.AddVar` 4-arg overload. Accepts
+  a `THorseWebStencilsLookupFunc` with a simplified signature
+  (`function(const AName, APropName: string; var AValue: string): Boolean`);
+  the wrapper trampolines to D13's native `TWebStencilsLookupFunc` via
+  `TWebStencilsDataVar.Name`. Bypasses the `OnValue` round-trip entirely —
+  when the template evaluates `@name.prop`, WebStencils calls the lookup
+  function directly instead of walking RTTI. Call from inside an
+  `ABeforeRender` closure. Guarded `{$IF CompilerVersion >= 37.0}`;
+  unavailable on Delphi 12.2 (the `OnValue`+RTTI path remains the way to
+  resolve custom `@obj.prop` values on 12.2). Sample route `/lookup-var?tag=X`
+  demonstrates the wire-up; gate probe 16 validates it on D13 and cleanly
+  skips on D12.2.
+- **`samples/basic/views/type-dispatch.html`** — template for the existing
+  probe 14 (OnValue RTTI dispatch), inadvertently omitted from v0.2.0's tag.
+
+### Verified
+
+- **Delphi 12.2 Athens Update 2 Win32** — `basic_webstencils.dpr` compiles;
+  live HTTP gate is 15/15 PASS + 1 SKIP (probe 16 is D13-only, correctly
+  gated out at build time), 2026-12-17.
+- **Delphi 13 Florence Win32** — `basic_webstencils.dpr` compiles; live HTTP
+  gate is 16/16 PASS including `AddLookupVar` wrapping D13's native
+  `TWebStencilsLookupFunc`, 2026-12-17.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

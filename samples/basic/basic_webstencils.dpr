@@ -24,6 +24,17 @@ type
     property Age:   Integer read FAge   write FAge;
   end;
 
+  TStats = class
+  private
+    FCount:    Integer;
+    FBirthday: TDate;
+    FActive:   Boolean;
+  published
+    property Count:    Integer read FCount    write FCount;
+    property Birthday: TDate   read FBirthday write FBirthday;
+    property Active:   Boolean read FActive   write FActive;
+  end;
+
   THookSentinel = class
   private
     FMarker: string;
@@ -38,11 +49,33 @@ type
     property Value: string read FValue write FValue;
   end;
 
+  // Per-request marker for the BeforeRender probe.  Published so RTTI can read
+  // it for @br.Marker — no OnValue needed.
+  TBeforeRenderMarker = class
+  private
+    FMarker: string;
+  published
+    property Marker: string read FMarker write FMarker;
+  end;
+
 var
   GSentinel: THookSentinel;
 
 procedure RegisterRoutes;
 begin
+  // Compiler-version route — returns the Delphi version baked in at compile
+  // time.  The gate queries this before any functional probe so the run log
+  // self-documents which toolchain produced the binary.
+  THorse.Get('/version',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    begin
+      {$IF CompilerVersion >= 37.0}
+      Res.Send(Format('Delphi 13 Florence (CV %.1f)', [CompilerVersion]));
+      {$ELSE}
+      Res.Send(Format('Delphi 12.x Athens (CV %.1f)', [CompilerVersion]));
+      {$ENDIF}
+    end);
+
   // Static template — no data
   THorse.Get('/about',
     procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
@@ -156,6 +189,101 @@ begin
     begin
       THorseWebStencilsView.Render(Res, 'layout-slots');
     end);
+
+  // Type-dispatch route — drives the OnValue RTTI probe.  TStats has an
+  // Integer, a TDate, and a Boolean property.  Without the DoOnValue handler,
+  // TDate renders as a raw floating-point number.  With it, DateToStr() is
+  // applied and the birthday reads as a locale-aware date string.
+  THorse.Get('/type-dispatch',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LStats:    TStats;
+      LViewData: TDictionary<string, TObject>;
+    begin
+      LStats := TStats.Create;
+      try
+        LStats.Count    := 42;
+        LStats.Birthday := EncodeDate(2000, 6, 15);
+        LStats.Active   := True;
+        LViewData := TDictionary<string, TObject>.Create;
+        try
+          LViewData.Add('stats', LStats);
+          THorseWebStencilsView.Render(Res, 'type-dispatch', LViewData);
+        finally
+          LViewData.Free;
+        end;
+      finally
+        LStats.Free;
+      end;
+    end);
+
+  // Before-render route — drives the ABeforeRender per-call hook probe.
+  // The handler builds a TBeforeRenderMarker, then passes an anonymous
+  // procedure as the trailing BeforeRender param on Render.  The closure
+  // AddVar's the marker on the per-request processor just before Content.
+  // This proves the per-call hook can inject route-scoped bindings without
+  // mutating any global state — distinct from OnProcessorConfigure which
+  // is app-wide.  The tag query param is echoed back so each gate run
+  // asserts against a value only this request emitted.
+  THorse.Get('/before-render',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LMarker: TBeforeRenderMarker;
+      LTag:    string;
+    begin
+      LTag := Req.Query['tag'];
+      if LTag = '' then
+        LTag := 'default';
+      LMarker := TBeforeRenderMarker.Create;
+      try
+        LMarker.Marker := LTag;
+        THorseWebStencilsView.Render(
+          Res, 'before-render', nil, Req, False, '',
+          procedure(const AProcessor: TWebStencilsProcessor)
+          begin
+            AProcessor.AddVar('br', LMarker, {Owned=}False);
+          end);
+      finally
+        LMarker.Free;
+      end;
+    end);
+
+  // Lookup-var route (Delphi 13 Florence only) — drives the ABeforeRender
+  // hook paired with THorseWebStencilsView.AddLookupVar.  The route builds a
+  // per-request lookup function that resolves specific keys (env, version,
+  // tag) and leaves others undefined.  Template renders @config.env,
+  // @config.version, @config.tag.  Proves the D13 native lookup-func path
+  // (bypasses OnValue) wires correctly through the horse-level wrapper.
+  // Not registered on D12.2 — the gate probe skips on that compiler.
+  {$IF CompilerVersion >= 37.0}
+  THorse.Get('/lookup-var',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LTag: string;
+    begin
+      LTag := Req.Query['tag'];
+      if LTag = '' then
+        LTag := 'default';
+      THorseWebStencilsView.Render(
+        Res, 'lookup-var', nil, Req, False, '',
+        procedure(const AProcessor: TWebStencilsProcessor)
+        begin
+          THorseWebStencilsView.AddLookupVar(AProcessor, 'config',
+            function(const AName, APropName: string; var AValue: string): Boolean
+            begin
+              Result := True;
+              if APropName = 'env' then
+                AValue := 'production'
+              else if APropName = 'version' then
+                AValue := Format('CV %.1f', [CompilerVersion])
+              else if APropName = 'tag' then
+                AValue := LTag
+              else
+                Result := False;
+            end);
+        end);
+    end);
+  {$IFEND}
 
   // Helpers-demo route — drives the custom helper probes (upper, lower,
   // toJson, defined).  The :name segment is the input so the gate can verify

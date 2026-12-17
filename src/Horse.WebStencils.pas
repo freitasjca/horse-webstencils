@@ -1,5 +1,9 @@
 unit Horse.WebStencils;
 
+{$IFDEF FPC}
+  {$FATAL horse-webstencils requires Delphi RAD Studio 12.2 Athens Update 2 or newer - Web.Stencils is Delphi-only and has no FPC/Lazarus equivalent}
+{$ENDIF}
+
 // ============================================================================
 //  Horse.WebStencils
 //  Delphi WebStencils (Web.Stencils) template engine integration for Horse.
@@ -36,6 +40,14 @@ unit Horse.WebStencils;
 //      * override OnValue / OnFile / OnError
 //      * mutate LanguageId, DataVarDuplicates, DefaultFileExt
 //
+//  Per-call customisation (route-specific mutation):
+//    Pass ABeforeRender to Render/Content for mutations scoped to this
+//    render only.  Fires AFTER the class-level OnProcessorConfigure hook
+//    (so route-local overrides win) and immediately before Content.  Typical
+//    uses: route-specific AddVar bindings that would be wrong to install
+//    globally, per-request processor property tweaks (e.g. LanguageId from
+//    an Accept-Language header), temporary OnError overrides.
+//
 //  ViewData lifetime:
 //    TDictionary<string, TObject> is owned by the caller.  Objects added to
 //    it are bound with AddVar(..., Owned=False), so the processor never frees
@@ -61,6 +73,22 @@ uses
 type
   THorseWebStencilsConfigureProc = reference to procedure(
     const AProcessor: TWebStencilsProcessor);
+
+  {$IF CompilerVersion >= 37.0}
+  // Delphi 13 Florence adds a 4th-parameter overload to TWebStencilsProcessor.AddVar
+  // that accepts a lookup function. The lookup bypasses OnValue entirely — when
+  // the template evaluates @name.prop, WebStencils calls this function directly
+  // instead of walking RTTI or firing OnValue.
+  //
+  // This horse-level alias uses a simpler signature than D13's native
+  // TWebStencilsLookupFunc: no TWebStencilsDataVar argument (its .Name is
+  // captured as AName so the caller already knows which var is being queried).
+  // The trampoline inside AddLookupVar adapts to D13's full signature.
+  THorseWebStencilsLookupFunc = reference to function(
+    const AName:     string;
+    const APropName: string;
+    var   AValue:    string): Boolean;
+  {$IFEND}
 
   THorseWebStencilsView = class
   private
@@ -91,23 +119,148 @@ type
       read  FOnProcessorConfigure
       write FOnProcessorConfigure;
 
+    {$IF CompilerVersion >= 37.0}
+    // Register a lookup-function-backed variable on the given processor.
+    // Call from inside an ABeforeRender closure — the per-request processor
+    // is the one that needs the binding.
+    //
+    // ALookup fires once for every @AName.<prop> read in the template.
+    // Return True + set AValue when the prop is handled; return False to let
+    // WebStencils report an error and render the literal "AName.prop".
+    // This path bypasses OnValue (and our RTTI dispatch); use it when the
+    // view model is not a TObject with published properties (external store,
+    // dynamic key/value map, computed values, etc.).
+    //
+    // Example (inside ABeforeRender):
+    //   THorseWebStencilsView.AddLookupVar(AProcessor, 'config',
+    //     function(const AName, APropName: string; var AValue: string): Boolean
+    //     begin
+    //       if APropName = 'env' then begin AValue := GetEnvVar('APP_ENV'); Result := True; end
+    //       else Result := False;
+    //     end);
+    //
+    // Delphi 13 Florence (CompilerVersion >= 37.0) only. Not available on
+    // Delphi 12.2 — the OnValue+RTTI path remains the way to resolve custom
+    // @obj.prop values on 12.2.
+    class procedure AddLookupVar(
+      const AProcessor: TWebStencilsProcessor;
+      const AName:      string;
+      const ALookup:    THorseWebStencilsLookupFunc); static;
+    {$IFEND}
+
     class function Content(
       const AViewName:     string;
-      const AViewData:     TDictionary<string, TObject> = nil;
-      const ARequest:      THorseRequest                = nil;
-      const AUserLoggedIn: Boolean                      = False;
-      const AUserRoles:    string                       = ''): string;
+      const AViewData:     TDictionary<string, TObject>   = nil;
+      const ARequest:      THorseRequest                  = nil;
+      const AUserLoggedIn: Boolean                        = False;
+      const AUserRoles:    string                         = '';
+      const ABeforeRender: THorseWebStencilsConfigureProc = nil): string;
 
     class procedure Render(
       const AResponse:     THorseResponse;
       const AViewName:     string;
-      const AViewData:     TDictionary<string, TObject> = nil;
-      const ARequest:      THorseRequest                = nil;
-      const AUserLoggedIn: Boolean                      = False;
-      const AUserRoles:    string                       = '');
+      const AViewData:     TDictionary<string, TObject>   = nil;
+      const ARequest:      THorseRequest                  = nil;
+      const AUserLoggedIn: Boolean                        = False;
+      const AUserRoles:    string                         = '';
+      const ABeforeRender: THorseWebStencilsConfigureProc = nil);
   end;
 
 implementation
+
+uses
+  System.Rtti,
+  System.TypInfo;
+
+// ── Per-request render context ────────────────────────────────────────────────
+// Holds a reference to the per-request ViewData so the OnValue handler can
+// look up objects by name and dispatch their property values by RTTI type.
+// Lifetime: created just before TWebStencilsProcessor, freed just after.
+type
+  TWebStencilsRenderContext = class
+  private
+    FViewData: TDictionary<string, TObject>;
+    class function TValueToString(const AValue: TValue): string; static;
+  public
+    constructor Create(AViewData: TDictionary<string, TObject>);
+    procedure DoOnValue(Sender: TObject; const AObjectName, APropName: string;
+      var AReplaceText: string; var AHandled: Boolean);
+  end;
+
+constructor TWebStencilsRenderContext.Create(AViewData: TDictionary<string, TObject>);
+begin
+  inherited Create;
+  FViewData := AViewData;
+end;
+
+class function TWebStencilsRenderContext.TValueToString(const AValue: TValue): string;
+begin
+  Result := '';
+  if AValue.IsEmpty then
+    Exit;
+  if AValue.IsObject then
+  begin
+    if AValue.AsObject = nil then
+      Exit;
+    Result := AValue.AsObject.ToString;
+    Exit;
+  end;
+  case AValue.Kind of
+    tkInteger:
+      Result := AValue.AsInteger.ToString;
+    tkInt64:
+      Result := AValue.AsInt64.ToString;
+    tkFloat:
+      begin
+        if AValue.TypeInfo.Name = 'TDateTime' then
+          Result := DateTimeToStr(AValue.AsExtended)
+        else if AValue.TypeInfo.Name = 'TDate' then
+          Result := DateToStr(AValue.AsExtended)
+        else
+          Result := FloatToStr(AValue.AsExtended);
+      end;
+    tkString, tkUString, tkWString, tkLString:
+      Result := AValue.AsString;
+    tkChar, tkWChar:
+      Result := AValue.ToString;
+    tkEnumeration:
+      Result := AValue.ToString;
+  else
+    Result := AValue.ToString;
+  end;
+end;
+
+procedure TWebStencilsRenderContext.DoOnValue(Sender: TObject;
+  const AObjectName, APropName: string;
+  var AReplaceText: string; var AHandled: Boolean);
+var
+  LObj:   TObject;
+  LCtx:   TRttiContext;
+  LType:  TRttiType;
+  LProp:  TRttiProperty;
+  LValue: TValue;
+begin
+  if AHandled then Exit;
+  if (FViewData = nil) or (AObjectName = '') or (APropName = '') then Exit;
+  if not FViewData.TryGetValue(AObjectName, LObj) then Exit;
+  if LObj = nil then Exit;
+  LCtx := TRttiContext.Create;
+  try
+    LType := LCtx.GetType(LObj.ClassType);
+    if LType = nil then Exit;
+    LProp := LType.GetProperty(APropName);
+    if LProp = nil then Exit;
+    try
+      LValue := LProp.GetValue(LObj);
+    except
+      Exit;
+    end;
+    AReplaceText := TValueToString(LValue);
+    AHandled := True;
+  finally
+    LCtx.Free;
+  end;
+end;
 
 { THorseWebStencilsView }
 
@@ -208,12 +361,14 @@ class function THorseWebStencilsView.Content(
   const AViewData:     TDictionary<string, TObject>;
   const ARequest:      THorseRequest;
   const AUserLoggedIn: Boolean;
-  const AUserRoles:    string): string;
+  const AUserRoles:    string;
+  const ABeforeRender: THorseWebStencilsConfigureProc): string;
 var
-  LViewFile:  string;
-  LProcessor: TWebStencilsProcessor;
-  LPair:      TPair<string, TObject>;
-  LConfigure: THorseWebStencilsConfigureProc;
+  LViewFile:   string;
+  LProcessor:  TWebStencilsProcessor;
+  LRenderCtx:  TWebStencilsRenderContext;
+  LPair:       TPair<string, TObject>;
+  LConfigure:  THorseWebStencilsConfigureProc;
 begin
   LViewFile := ResolveViewFile(AViewName);
 
@@ -224,11 +379,13 @@ begin
 
   LConfigure := FOnProcessorConfigure;
 
+  LRenderCtx := TWebStencilsRenderContext.Create(AViewData);
   LProcessor := TWebStencilsProcessor.Create(nil);
   try
     LProcessor.Engine        := FEngine;  // RootDirectory lets @AddPage/@RenderPages find fragments
     LProcessor.InputFileName := LViewFile;
     LProcessor.OnFile        := FInstance.DoOnFile;  // processor OnFile takes priority over engine
+    LProcessor.OnValue       := LRenderCtx.DoOnValue;
 
     {$IF CompilerVersion < 37.0}
     if ARequest <> nil then
@@ -249,6 +406,12 @@ begin
 
     if Assigned(LConfigure) then
       LConfigure(LProcessor);
+
+    // Per-call BeforeRender fires AFTER the class-level hook so route-local
+    // mutations win over app-wide defaults — the common ordering for
+    // layered configuration.
+    if Assigned(ABeforeRender) then
+      ABeforeRender(LProcessor);
 
     try
       Result := LProcessor.Content;
@@ -272,8 +435,31 @@ begin
     end;
   finally
     LProcessor.Free;
+    LRenderCtx.Free;
   end;
 end;
+
+{$IF CompilerVersion >= 37.0}
+class procedure THorseWebStencilsView.AddLookupVar(
+  const AProcessor: TWebStencilsProcessor;
+  const AName:      string;
+  const ALookup:    THorseWebStencilsLookupFunc);
+begin
+  if AProcessor = nil then Exit;
+  if not Assigned(ALookup) then Exit;
+  // Trampoline from D13's TWebStencilsLookupFunc signature
+  // (AVar: TWebStencilsDataVar; APropName; var AValue): Boolean
+  // to our simpler signature (AName, APropName; var AValue): Boolean.
+  // AVar.Name is read-only and matches the AName we're registering with,
+  // so each AddLookupVar call captures its own AName via the closure.
+  AProcessor.AddVar(AName, nil, {Owned=}False,
+    function(AVar: TWebStencilsDataVar; const APropName: string;
+             var AValue: string): Boolean
+    begin
+      Result := ALookup(AVar.Name, APropName, AValue);
+    end);
+end;
+{$IFEND}
 
 class procedure THorseWebStencilsView.Render(
   const AResponse:     THorseResponse;
@@ -281,10 +467,12 @@ class procedure THorseWebStencilsView.Render(
   const AViewData:     TDictionary<string, TObject>;
   const ARequest:      THorseRequest;
   const AUserLoggedIn: Boolean;
-  const AUserRoles:    string);
+  const AUserRoles:    string;
+  const ABeforeRender: THorseWebStencilsConfigureProc);
 begin
   AResponse.ContentType('text/html').Send(
-    Content(AViewName, AViewData, ARequest, AUserLoggedIn, AUserRoles));
+    Content(AViewName, AViewData, ARequest, AUserLoggedIn, AUserRoles,
+            ABeforeRender));
 end;
 
 end.

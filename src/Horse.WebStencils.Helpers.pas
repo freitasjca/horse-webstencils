@@ -1,5 +1,9 @@
 unit Horse.WebStencils.Helpers;
 
+{$IFDEF FPC}
+  {$FATAL horse-webstencils requires Delphi RAD Studio 12.2 Athens Update 2 or newer - Web.Stencils / REST.Json / System.Bindings.Methods are Delphi-only and have no FPC/Lazarus equivalent}
+{$ENDIF}
+
 // ============================================================================
 //  Horse.WebStencils.Helpers
 //  Optional companion unit — registers custom helper functions into the

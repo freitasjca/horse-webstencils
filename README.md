@@ -284,8 +284,11 @@ Open `basic_webstencils.dpr` in Delphi, build, and run. Templates are served fro
 11. 500 serial requests with working-set memory profile (leak check)
 12. `@ExtraHeader`/`@RenderHeader` and `@AddPage`/`@RenderPages` layout composition
 13. Custom helpers (`upper`, `lower`, `toJson`, `defined`) via `Horse.WebStencils.Helpers`
+14. `OnValue` RTTI type dispatch — `TWebStencilsRenderContext.DoOnValue` resolves `@obj.prop` via `System.Rtti`; `TValueToString` handles Integer, TDate, TDateTime, Boolean, strings, and enumerations
+15. `ABeforeRender` per-call hook — trailing optional param on `Render`/`Content`; fires after the class-level `OnProcessorConfigure` and immediately before `LProcessor.Content`; route-local AddVar bindings without touching global state
+16. `AddLookupVar` wrapper over Delphi 13's new `TWebStencilsLookupFunc` — lookup-function-backed variables that bypass `OnValue` entirely for `@name.prop` reads. **Delphi 13 Florence only** (the backing 4-arg `TWebStencilsProcessor.AddVar` overload does not exist on 12.2); probe SKIPs cleanly on D12.2.
 
-Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the script uses `curl.exe` so it works regardless of WSL2 networking mode. All 13 probes pass on Delphi 12.2 Win32 (2026-12-16).
+Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the script uses `curl.exe` so it works regardless of WSL2 networking mode.
 
 ## Status
 
@@ -293,8 +296,8 @@ Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the scri
 |---|---|
 | Compiles on Delphi 12.2 Win32 | ✅ Verified |
 | Compiles on Delphi 13 Florence Win32 | ✅ Verified |
-| 13-probe live HTTP gate (12.2 Win32) | ✅ 13/13 PASS (2026-12-16) |
-| 11-probe live HTTP gate (13 Florence Win32) | ✅ 11/11 PASS (2026-12-12; probes 12–13 not yet re-run) |
+| 16-probe live HTTP gate (12.2 Win32) | ✅ 15/15 PASS + 1 SKIP (2026-12-17) — probe 16 is D13-only |
+| 16-probe live HTTP gate (13 Florence Win32) | ✅ 16/16 PASS (2026-12-17) |
 | In-process unit tests | Not yet added |
 | Thread safety under sustained concurrent load | Not yet exercised |
 

@@ -199,6 +199,16 @@ fi
 
 echo "server up at $BASE (initial /about: HTTP $HTTP_CODE)"
 
+# --- Compiler-version query (informational — not a pass/fail probe) ----------
+# GET /version returns the Delphi CompilerVersion constant baked in at build
+# time.  Printed before probe 1 so every run log self-documents its toolchain.
+COMPILER_VER="unknown"
+VER_CODE=$(curl.exe -sS -o "$OUT_WIN\\version.txt" -w '%{http_code}' "$BASE/version" 2>/dev/null | tr -d '\r')
+if [[ "$VER_CODE" == "200" ]]; then
+  COMPILER_VER=$(cat "$OUT_WSL/version.txt" | tr -d '\r')
+fi
+echo "compiler: $COMPILER_VER"
+
 # --- Probe 1: @LayoutPage resolution via our OnFile handler ------------------
 if [[ "$HTTP_CODE" != "200" ]]; then
   fail "probe 1 — GET /about returned HTTP $HTTP_CODE (expected 200). @LayoutPage resolution likely broken — check that OnFile fires and the containment check isn't rejecting ./views/layout.html"
@@ -518,9 +528,92 @@ echo "$BODY" | grep -q 'defined(person): True' \
   || fail "probe 13 — /helpers/Alice missing 'defined(person): True'; defined() helper not returning True for a live object"
 echo "PASS probe 13: /helpers/Alice upper() lower() toJson() defined() all produced expected output"
 
+# --- Probe 14: OnValue RTTI type dispatch ------------------------------------
+# GET /type-dispatch passes a TStats object (Integer Count, TDate Birthday,
+# Boolean Active) via ViewData.  The DoOnValue handler in Horse.WebStencils
+# resolves each property via System.Rtti and dispatches by TTypeKind:
+#   tkInteger   → IntToStr  → "42"
+#   tkFloat/TDate → DateToStr → locale date containing the year "2000"
+#   tkEnumeration → TValue.ToString → "True"
+# Without DoOnValue, WebStencils renders TDate as a raw float (~36357) and
+# may leave Boolean as an integer or empty string.
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\type-dispatch.html" -w '%{http_code}' "$BASE/type-dispatch" | tr -d '\r')
+KEEP14="$HERE/last-type-dispatch-probe.html"
+cp "$OUT_WSL/type-dispatch.html" "$KEEP14" 2>/dev/null || true
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 14 — GET /type-dispatch returned HTTP $HTTP_CODE (expected 200). If 500, check that TStats is published and the sample was rebuilt after adding the route."
+BODY=$(cat "$OUT_WSL/type-dispatch.html")
+echo "$BODY" | grep -q 'count:42' \
+  || fail "probe 14 — /type-dispatch missing 'count:42'; Integer property not rendered via OnValue"
+echo "$BODY" | grep -q '2000' \
+  || fail "probe 14 — /type-dispatch missing '2000' in body; TDate not rendered via DateToStr (DoOnValue not firing, or TDate dispatch path broken — raw float would be ~36357)"
+echo "$BODY" | grep -q 'active:True' \
+  || fail "probe 14 — /type-dispatch missing 'active:True'; Boolean not rendered via OnValue enum dispatch"
+echo "PASS probe 14: /type-dispatch Integer/TDate/Boolean all rendered via DoOnValue RTTI dispatch"
+
+# --- Probe 15: ABeforeRender per-call hook -----------------------------------
+# GET /before-render?tag=BR_f33dface exercises the ABeforeRender trailing
+# parameter on Render.  The route's anonymous procedure AddVar's a TBeforeRenderMarker
+# with Marker = query['tag'], then the template renders @br.Marker.  The tag
+# value only this request emits must appear in the body, proving:
+#   * the per-call hook fires between OnProcessorConfigure and Content
+#   * closure capture of the route-local marker reaches the processor
+# The template also renders @hookSentinel.Marker — asserting its presence
+# proves both hooks coexist (class-level fires AND per-call fires on the
+# same request).
+BR_TAG='BR_f33dface'
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\before-render.html" -w '%{http_code}' "$BASE/before-render?tag=$BR_TAG" | tr -d '\r')
+KEEP15="$HERE/last-before-render-probe.html"
+cp "$OUT_WSL/before-render.html" "$KEEP15" 2>/dev/null || true
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 15 — GET /before-render?tag=$BR_TAG returned HTTP $HTTP_CODE (expected 200). If 500, the ABeforeRender param may not be wired on Content/Render."
+BODY=$(cat "$OUT_WSL/before-render.html")
+echo "$BODY" | grep -q "$BR_TAG" \
+  || fail "probe 15 — /before-render missing tag '$BR_TAG'; ABeforeRender closure did not AddVar the per-request marker (or @br.Marker not rendering via RTTI)"
+echo "$BODY" | grep -q 'HOOK_ACTIVE_c0ffee' \
+  || fail "probe 15 — /before-render missing class-hook marker; OnProcessorConfigure stopped firing when ABeforeRender is also passed"
+echo "PASS probe 15: /before-render ABeforeRender injected per-request @br.Marker AND class-level @hookSentinel.Marker both rendered"
+
+# --- Probe 16: AddLookupVar (Delphi 13 Florence only) ------------------------
+# GET /lookup-var?tag=LV_cafebabe exercises THorseWebStencilsView.AddLookupVar,
+# a thin wrapper over D13's TWebStencilsProcessor.AddVar 4-arg overload (D13
+# native TWebStencilsLookupFunc path).  The sample's route uses ABeforeRender
+# to install a lookup for 'config' that resolves env/version/tag; the template
+# renders @config.env, @config.version, @config.tag.
+#
+# Asserts (D13 only):
+#   * env=production         — fixed string from the lookup closure
+#   * version=CV 37.0        — Format(CompilerVersion) baked in at D13 build
+#   * tag=LV_cafebabe        — query param reaches the lookup closure via capture
+#
+# SKIPs on D12.2 — the route is registered under {$IF CompilerVersion >= 37.0}
+# and the AddLookupVar class method is D13-guarded too.  Gate still exits 0
+# with a skip verdict.
+PROBE16_VERDICT="SKIP"
+if echo "$COMPILER_VER" | grep -qE 'CV 37\.|Florence'; then
+  LV_TAG='LV_cafebabe'
+  HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\lookup-var.html" -w '%{http_code}' "$BASE/lookup-var?tag=$LV_TAG" | tr -d '\r')
+  KEEP16="$HERE/last-lookup-var-probe.html"
+  cp "$OUT_WSL/lookup-var.html" "$KEEP16" 2>/dev/null || true
+  [[ "$HTTP_CODE" == "200" ]] \
+    || fail "probe 16 (D13) — GET /lookup-var?tag=$LV_TAG returned HTTP $HTTP_CODE (expected 200). If 404, AddLookupVar's D13 guard may be mis-set or the route isn't registered. If 500, the lookup-func closure raised — check the body ($KEEP16)."
+  BODY=$(cat "$OUT_WSL/lookup-var.html")
+  echo "$BODY" | grep -q 'env=production' \
+    || fail "probe 16 (D13) — /lookup-var missing 'env=production'; AddLookupVar wired but the env branch of the closure didn't fire (D13 TWebStencilsLookupFunc trampoline broken, or @config.env not reaching the lookup path)"
+  echo "$BODY" | grep -q 'version=CV 37.0' \
+    || fail "probe 16 (D13) — /lookup-var missing 'version=CV 37.0'; CompilerVersion string not emitted via lookup (should be baked into the closure body at D13 build time)"
+  echo "$BODY" | grep -q "tag=$LV_TAG" \
+    || fail "probe 16 (D13) — /lookup-var missing 'tag=$LV_TAG'; closure capture of route-local LTag did not reach the lookup func"
+  PROBE16_VERDICT="PASS"
+  echo "PASS probe 16: /lookup-var AddLookupVar (D13 native TWebStencilsLookupFunc) resolved env/version/tag via the lookup closure"
+else
+  echo "SKIP probe 16: /lookup-var is a Delphi 13 Florence feature (TWebStencilsLookupFunc / 4-arg AddVar). Compiler is '$COMPILER_VER' — not D13. Route is gated out at build time."
+fi
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+echo "  compiler                                   : $COMPILER_VER"
 echo "  probe  1 @LayoutPage via OnFile            : PASS"
 echo "  probe  2 @AddVar + RTTI                    : PASS"
 echo "  probe  3 HTML-text escape                  : $SEC_FINDING"
@@ -534,5 +627,8 @@ echo "  probe 10 concurrency smoke (50 reqs)       : PASS"
 echo "  probe 11 sustained load (500 serial)       : ${SUSTAINED_VERDICT}"
 echo "  probe 12 @ExtraHeader/@AddPage/@RenderPages: PASS"
 echo "  probe 13 custom helpers (upper/lower/toJson): PASS"
+echo "  probe 14 OnValue RTTI dispatch (Int/TDate/Bool): PASS"
+echo "  probe 15 ABeforeRender per-call hook         : PASS"
+echo "  probe 16 AddLookupVar (D13-only)             : ${PROBE16_VERDICT}"
 echo "PASS"
 exit 0

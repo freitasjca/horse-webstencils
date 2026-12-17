@@ -1,6 +1,6 @@
 {
   "name": "horse-webstencils",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Delphi WebStencils template engine integration for Horse",
   "mainsrc": "src/",
   "browsingpath": "src/",
