@@ -350,6 +350,73 @@ v0.2.2 (BeforeRender, AddLookupVar, AddWhitelistClass) are documented in
   `AddWhitelistObject(TObject, ...)`) would complete the surface.
   Guard with `{$IF CompilerVersion >= 37.0}`.
 
+### Variable registration
+
+These Web.Stencils APIs exist on Delphi 12.2+ but have no horse-webstencils
+wrapper. Users can reach them via the `ABeforeRender` closure
+(`AProcessor.AddInitFunc(...)` etc.), so these are convenience exposures,
+not capability additions.
+
+- **`AddInitFunc(AName, AInitFunc, AOwned)`** — lazy variable registration.
+  The init function is called the first time the template references
+  `@name.<anything>`. Useful when building the view-model object is expensive
+  and not every view needs it. A horse-webstencils wrapper
+  (e.g. `THorseWebStencilsView.AddInitVar(AProcessor, AName, AInitFunc)` on
+  the ABeforeRender hook) would mirror the `AddLookupVar` shape.
+  Delphi 13 Florence adds a 4-arg overload with a lookup func
+  (guard that variant with `{$IF CompilerVersion >= 37.0}`).
+
+- **`AddModule(AModule)` + `[WebStencilsVar]` attribute** — reflects over
+  `AModule`'s public/published members and registers every one marked with
+  the `[WebStencilsVar]` attribute. The processor calls this automatically
+  for its `Owner` when `Engine` is `nil`. Horse-webstencils creates per-request
+  processors with `nil` owner, so attribute-driven registration is unused today.
+  A wrapper would let callers group related view-model fields on one class and
+  register them en masse with one call.
+
+- **`HasVar(AName: string): Boolean`** — introspection: is a name registered on
+  the processor or its linked engine. Trivial to expose as
+  `THorseWebStencilsView.HasVar(AProcessor, AName)`; useful for middleware that
+  wants to conditionally bind only if the name is free.
+
+### Error handling
+
+- **`OnError` event** — fires for every non-fatal processing error (unresolved
+  `@variable`, unhandled directive argument, etc.). Horse-webstencils installs
+  no handler, so these errors are silently included in the rendered output
+  (WebStencils emits the literal `name.prop` text and moves on). A horse-level
+  hook could collect them into a per-request list and expose via
+  `Res.Headers['X-WebStencils-Errors']` or raise if any occurred, matching
+  stricter CSP/audit requirements. Separate concern from the
+  `EWebStencilsException` fatal-error path we already wrap.
+
+### Internationalization
+
+- **`OnLanguage` event + `LanguageId: Integer` property** — WebStencils' i18n
+  lookup. The processor fires `OnLanguage(ALangId, AName, var AValue)` for
+  text keys under the current `LanguageId`; engines can register multiple
+  `TFormatSettings` instances for locale-sensitive number/date formatting.
+  Horse-webstencils neither wires `OnLanguage` nor exposes `LanguageId`.
+  A wrapper would accept a `LanguageId` on `Render` or an `OnLanguage` class
+  hook, enabling `Accept-Language`-driven template resource lookup.
+
+### Configuration knobs
+
+- **`DataVarDuplicates`** — `ddIgnore` (default) / `ddReplace` / `ddError`,
+  controlling what happens when `AddVar` is called with a name already
+  registered. Not exposed today — callers get `ddIgnore` silently.
+  A horse-webstencils class property (`THorseWebStencilsView.DuplicateBehavior`)
+  applied to every per-request processor would make the choice explicit,
+  which matters when `OnProcessorConfigure` + `ABeforeRender` both try to
+  register the same name.
+
+- **Per-processor `DefaultFileExt` override** — the class-level
+  `THorseWebStencilsView.DefaultExtension` is applied globally via the engine.
+  Advanced callers might want a different extension (e.g. `.htm` vs `.html`)
+  for specific routes; today they would have to toggle the global class
+  property before `Render` and restore after. A per-call `ADefaultExtension`
+  parameter, or an `ABeforeRender`-scoped override, would be cleaner.
+
 ### Routing
 
 - **`PathTemplate` for `@page.foo` URL-segment variables** — DMVCF sets
