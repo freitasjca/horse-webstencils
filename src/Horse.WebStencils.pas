@@ -120,6 +120,41 @@ type
       write FOnProcessorConfigure;
 
     {$IF CompilerVersion >= 37.0}
+    // Register class-level member whitelist for the given class.  All
+    // TWebStencilsProcessor instances in the process share one IWhitelist
+    // (declared on TWebStencilsProcessor as a class property, line 442 of
+    // D13 Web.Stencils.pas) — call this ONCE at app startup, not per-request.
+    //
+    // AAllowedMembers — property / method names this template is permitted
+    //                   to read on AClass.  Empty / nil means "no allow-list"
+    //                   which, per the IWhitelist contract, means ALL members
+    //                   remain readable (default-allow for the class).
+    // ABlockedMembers — property / method names explicitly denied, regardless
+    //                   of allow-list state.
+    // AReset          — True: replace any existing entry for AClass with the
+    //                   new config.  False: merge with existing entry.
+    //
+    // D13 ships defaults for TDataSet and TStrings; this call does not
+    // touch them unless you pass AReset=True against those classes.
+    // Unregistered classes get full default-allow access.
+    //
+    // Example (Delphi 13 only, at app startup):
+    //   THorseWebStencilsView.AddWhitelistClass(TMyViewModel,
+    //     ['Name', 'Email'], nil, True);
+    //   // Template reading @vm.Password will see an empty / error value.
+    //
+    // Escape hatch for the two overloads we don't wrap (PTypeInfo and TObject):
+    //   TWebStencilsProcessor.Whitelist.Configure(...)
+    // is a public class property — call it directly for those variants.
+    //
+    // Delphi 13 Florence (CompilerVersion >= 37.0) only.  Not available on
+    // Delphi 12.2 — the Whitelist property itself does not exist on 12.2.
+    class procedure AddWhitelistClass(
+      const AClass:          TClass;
+      const AAllowedMembers: TArray<string>;
+      const ABlockedMembers: TArray<string>;
+      const AReset:          Boolean = False); static;
+
     // Register a lookup-function-backed variable on the given processor.
     // Call from inside an ABeforeRender closure — the per-request processor
     // is the one that needs the binding.
@@ -440,6 +475,20 @@ begin
 end;
 
 {$IF CompilerVersion >= 37.0}
+class procedure THorseWebStencilsView.AddWhitelistClass(
+  const AClass:          TClass;
+  const AAllowedMembers: TArray<string>;
+  const ABlockedMembers: TArray<string>;
+  const AReset:          Boolean);
+begin
+  // TWebStencilsProcessor.Whitelist is a class property (shared IWhitelist
+  // across all instances).  Initialised at unit init time with TDataSet +
+  // TStrings defaults, so it is non-nil on D13 always.
+  if AClass = nil then Exit;
+  TWebStencilsProcessor.Whitelist.Configure(
+    AClass, AAllowedMembers, ABlockedMembers, AReset);
+end;
+
 class procedure THorseWebStencilsView.AddLookupVar(
   const AProcessor: TWebStencilsProcessor;
   const AName:      string;

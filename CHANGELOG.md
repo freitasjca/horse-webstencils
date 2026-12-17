@@ -3,6 +3,36 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.2] - 2026-12-17
+
+### Added
+
+- **`THorseWebStencilsView.AddWhitelistClass` (Delphi 13 Florence only)** —
+  thin class method over Delphi 13's new `TWebStencilsProcessor.Whitelist`
+  class property (`IWhitelist` from `System.Bindings.EvalProtocol`). Forwards
+  to `Configure(AClass, AAllowedMembers, ABlockedMembers, AReset)`. The
+  whitelist is **process-global** (class property, shared across all
+  processor instances) and should be configured ONCE at app startup, not
+  per-request. Unregistered classes get full default-allow access per
+  `IWhitelist` contract. Guarded `{$IF CompilerVersion >= 37.0}`; absent
+  on Delphi 12.2 (the backing class property doesn't exist). Gate probe 17
+  validates on D13 (`Allowed` + `Visible` render, `Blocked` filtered);
+  SKIPs cleanly on D12.2.
+  - Escape hatch for the `PTypeInfo` and `TObject` Configure overloads not
+    wrapped by `AddWhitelistClass`: call `TWebStencilsProcessor.Whitelist.Configure(...)`
+    directly — it's a public class property.
+- **Gate expanded to 17 probes** — probe 17 (AddWhitelistClass on D13,
+  SKIP on D12.2).
+
+### Verified
+
+- **Delphi 12.2 Athens Update 2 Win32** — 15/15 PASS + 2 SKIP (probes 16
+  and 17 are D13-only, correctly gated out at build time), 2026-12-17.
+- **Delphi 13 Florence Win32** — 17/17 PASS including `AddWhitelistClass`
+  wrapping D13's class-level `TWebStencilsProcessor.Whitelist`, 2026-12-17.
+  Default-allow for unregistered classes verified in the same run — all
+  existing probes continue to render their view-model classes normally.
+
 ## [0.2.1] - 2026-12-17
 
 ### Added

@@ -610,6 +610,42 @@ else
   echo "SKIP probe 16: /lookup-var is a Delphi 13 Florence feature (TWebStencilsLookupFunc / 4-arg AddVar). Compiler is '$COMPILER_VER' — not D13. Route is gated out at build time."
 fi
 
+# --- Probe 17: AddWhitelistClass (Delphi 13 Florence only) -------------------
+# GET /whitelist exercises the class-level TWebStencilsProcessor.Whitelist
+# (IWhitelist from System.Bindings.EvalProtocol) wired via
+# THorseWebStencilsView.AddWhitelistClass at app startup.  TWhitelistTarget
+# has three published properties; the whitelist allows only {Allowed, Visible}.
+# Template reads @target.Allowed, @target.Visible, @target.Blocked.
+#
+# Asserts (D13 only):
+#   * body contains WL_allowed_value  — permitted property rendered normally
+#   * body contains WL_visible_value  — permitted property rendered normally
+#   * body does NOT contain WL_blocked_value — Validate returned False and
+#     TWebStencilsProcessor.ResolveObjectProperty nulled the property
+#
+# SKIPs on D12.2 — the Whitelist class-property does not exist on 12.2's
+# TWebStencilsProcessor and the route + AddWhitelistClass call are gated out.
+PROBE17_VERDICT="SKIP"
+if echo "$COMPILER_VER" | grep -qE 'CV 37\.|Florence'; then
+  HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\whitelist.html" -w '%{http_code}' "$BASE/whitelist" | tr -d '\r')
+  KEEP17="$HERE/last-whitelist-probe.html"
+  cp "$OUT_WSL/whitelist.html" "$KEEP17" 2>/dev/null || true
+  [[ "$HTTP_CODE" == "200" ]] \
+    || fail "probe 17 (D13) — GET /whitelist returned HTTP $HTTP_CODE (expected 200). If 404, AddWhitelistClass compile guard may be wrong or the route isn't registered. Body saved to $KEEP17."
+  BODY=$(cat "$OUT_WSL/whitelist.html")
+  echo "$BODY" | grep -q 'WL_allowed_value' \
+    || fail "probe 17 (D13) — /whitelist missing 'WL_allowed_value'; Allowed property not rendered even though it's in the allow-list (whitelist misconfigured or TPropery resolution broken)"
+  echo "$BODY" | grep -q 'WL_visible_value' \
+    || fail "probe 17 (D13) — /whitelist missing 'WL_visible_value'; Visible property not rendered even though it's in the allow-list"
+  if echo "$BODY" | grep -q 'WL_blocked_value'; then
+    fail "probe 17 (D13) — /whitelist LEAKED 'WL_blocked_value'; the whitelist did NOT filter the Blocked property (AddWhitelistClass didn't register, AReset=False masked the change, or the allow-list is wrong). Body saved to $KEEP17."
+  fi
+  PROBE17_VERDICT="PASS"
+  echo "PASS probe 17: /whitelist filters @target.Blocked (not in allow-list) while rendering @target.Allowed + @target.Visible (D13 class-level Whitelist via AddWhitelistClass)"
+else
+  echo "SKIP probe 17: /whitelist is a Delphi 13 Florence feature (TWebStencilsProcessor.Whitelist class property + IWhitelist). Compiler is '$COMPILER_VER' — not D13. Route and AddWhitelistClass are gated out at build time."
+fi
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
@@ -630,5 +666,6 @@ echo "  probe 13 custom helpers (upper/lower/toJson): PASS"
 echo "  probe 14 OnValue RTTI dispatch (Int/TDate/Bool): PASS"
 echo "  probe 15 ABeforeRender per-call hook         : PASS"
 echo "  probe 16 AddLookupVar (D13-only)             : ${PROBE16_VERDICT}"
+echo "  probe 17 AddWhitelistClass (D13-only)        : ${PROBE17_VERDICT}"
 echo "PASS"
 exit 0

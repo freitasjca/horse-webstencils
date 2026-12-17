@@ -58,6 +58,20 @@ type
     property Marker: string read FMarker write FMarker;
   end;
 
+  // Target class for the D13 Whitelist probe.  Three published properties,
+  // of which the whitelist allows only Allowed + Visible.  Blocked must
+  // render as an empty / filtered value because it is NOT in the allow-list.
+  TWhitelistTarget = class
+  private
+    FAllowed: string;
+    FBlocked: string;
+    FVisible: string;
+  published
+    property Allowed: string read FAllowed write FAllowed;
+    property Blocked: string read FBlocked write FBlocked;
+    property Visible: string read FVisible write FVisible;
+  end;
+
 var
   GSentinel: THookSentinel;
 
@@ -248,6 +262,35 @@ begin
       end;
     end);
 
+  // Whitelist route (Delphi 13 Florence only) — proves the member whitelist
+  // filters out the Blocked property.  The whitelist is configured ONCE at
+  // app startup (see main block) with ['Allowed', 'Visible']; the route here
+  // just renders a template that tries to read all three properties.
+  {$IF CompilerVersion >= 37.0}
+  THorse.Get('/whitelist',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LTarget:   TWhitelistTarget;
+      LViewData: TDictionary<string, TObject>;
+    begin
+      LTarget := TWhitelistTarget.Create;
+      try
+        LTarget.Allowed := 'WL_allowed_value';
+        LTarget.Blocked := 'WL_blocked_value';
+        LTarget.Visible := 'WL_visible_value';
+        LViewData := TDictionary<string, TObject>.Create;
+        try
+          LViewData.Add('target', LTarget);
+          THorseWebStencilsView.Render(Res, 'whitelist-demo', LViewData);
+        finally
+          LViewData.Free;
+        end;
+      finally
+        LTarget.Free;
+      end;
+    end);
+  {$IFEND}
+
   // Lookup-var route (Delphi 13 Florence only) — drives the ABeforeRender
   // hook paired with THorseWebStencilsView.AddLookupVar.  The route builds a
   // per-request lookup function that resolves specific keys (env, version,
@@ -331,6 +374,16 @@ begin
 
   THorseWebStencilsView.ViewPath :=
     TPath.Combine(ExtractFilePath(ParamStr(0)), 'views');
+
+  // D13 Whitelist configuration — class-level, process-global, ONCE at
+  // startup.  Allows only {Allowed, Visible} on TWhitelistTarget.  Blocked
+  // is implicitly denied (not in the allow-list).  Not touching TDataSet
+  // or TStrings; those keep the defaults wired by TWebStencilsProcessor's
+  // class constructor.
+  {$IF CompilerVersion >= 37.0}
+  THorseWebStencilsView.AddWhitelistClass(TWhitelistTarget,
+    ['Allowed', 'Visible'], nil, {Reset=}True);
+  {$IFEND}
 
   RegisterRoutes;
 
