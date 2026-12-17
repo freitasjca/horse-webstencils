@@ -260,12 +260,16 @@ The template-level guard is a presentation convenience — enforce authorization
 - `/person/:name` — template bound to a Delphi object
 - `/admin?logged=…&role=…` — `@LoginRequired(admin)` with the auth-state params
 - `/view?name=…` — view name taken from the query string (used by the gate's traversal probe)
+- `/sentinel` — proves the `OnProcessorConfigure` hook fires per-request
+- `/escapes?text=…` — renders a value in five HTML contexts (text, attribute, URL, `<script>`, `<style>`)
+- `/layout-slots` — demonstrates `@ExtraHeader`/`@RenderHeader` and `@AddPage`/`@RenderPages` layout composition
+- `/helpers/:name` — exercises the five custom helpers registered by `Horse.WebStencils.Helpers`
 
 Open `basic_webstencils.dpr` in Delphi, build, and run. Templates are served from the `views/` folder beside the executable.
 
 ## Live HTTP gate
 
-`tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with eleven probes:
+`tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with thirteen probes:
 
 1. `@LayoutPage` resolves through the engine's `OnFile` handler
 2. `@AddVar` + RTTI property interpolation
@@ -278,8 +282,10 @@ Open `basic_webstencils.dpr` in Delphi, build, and run. Templates are served fro
 9. HTML-entity escape across five output contexts (HTML text, attribute, URL, `<script>`, `<style>`)
 10. 50 concurrent requests (race-crash smoke)
 11. 500 serial requests with working-set memory profile (leak check)
+12. `@ExtraHeader`/`@RenderHeader` and `@AddPage`/`@RenderPages` layout composition
+13. Custom helpers (`upper`, `lower`, `toJson`, `defined`) via `Horse.WebStencils.Helpers`
 
-Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the script uses `curl.exe` so it works regardless of WSL2 networking mode. All 11 probes pass on both Delphi 12.2 Win32 and Delphi 13 Florence Win32 (2026-12-12).
+Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the script uses `curl.exe` so it works regardless of WSL2 networking mode. All 13 probes pass on Delphi 12.2 Win32 (2026-12-16).
 
 ## Status
 
@@ -287,14 +293,16 @@ Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the scri
 |---|---|
 | Compiles on Delphi 12.2 Win32 | ✅ Verified |
 | Compiles on Delphi 13 Florence Win32 | ✅ Verified |
-| 11-probe live HTTP gate (12.2 Win32) | ✅ 11/11 PASS |
-| 11-probe live HTTP gate (13 Florence Win32) | ✅ 11/11 PASS |
+| 13-probe live HTTP gate (12.2 Win32) | ✅ 13/13 PASS (2026-12-16) |
+| 11-probe live HTTP gate (13 Florence Win32) | ✅ 11/11 PASS (2026-12-12; probes 12–13 not yet re-run) |
 | In-process unit tests | Not yet added |
 | Thread safety under sustained concurrent load | Not yet exercised |
 
 ## Roadmap
 
 Items planned but not yet implemented:
+
+### Auth and session
 
 - **`@query` variables on Delphi 13 Florence** — `@query.param` template variables
   are unavailable when `WebRequest` is not assigned (which is required on Delphi 13
@@ -308,16 +316,73 @@ Items planned but not yet implemented:
   session middleware) and populates these values automatically would remove the
   per-call boilerplate for apps that have a session layer.
 
-- **`TWebStencilsEngine` shared-config pattern** — custom helper methods registered
-  via `OnProcessorConfigure` run once per request, re-registering the same helpers on
-  every `TWebStencilsProcessor` instance. `TWebStencilsEngine` is a Delphi 13 object
-  that holds shared configuration; wiring it in would let helpers register once at
-  startup and be reused across requests.
+### Type resolution
 
-- **`@AddPage`, `@ExtraHeader`, `@RenderHeader`, `@RenderPages`, `@Scaffolding`
-  directives** — these directives exist in the WebStencils source but are not covered
-  by the sample or the live HTTP gate. No runtime-validated documentation for these
-  constructs exists yet.
+- **Built-in `OnValue` with rich type dispatch** — DMVCF's `GetTValueVarAsString`
+  (`MVCFramework.View.Renderers.WebStencils`) shows the full type-switch needed:
+  `TField.AsString` for dataset columns; `TJsonBaseObject.ToJSON` for JSON objects/arrays;
+  11 `Nullable<T>` variants (`NullableInt32`, `NullableString`, `NullableTDateTime`…)
+  each guarded with `.HasValue`; `TDate`/`TDateTime` formatted with `DateToISO8601`;
+  `tkFloat` distinguished from `TDate`/`TDateTime` by `TypeInfo.Name`; raises
+  `EWebStencilsException` for unsupported record kinds (never silently empty string).
+  horse-webstencils installs **no `OnValue`** today. The clean-room boundary: implement
+  from the `OnValue` signature + Delphi RTTI docs — do not copy DMVCF source text.
+  See also `delphi-webstencils` §14.
+
+- **`ValueOf` helper** — DMVCF registers `ValueOf(nullable)` via
+  `TBindingMethodsFactory.RegisterMethod`, which calls `GetTValueVarAsString` to unwrap
+  any Nullable to its string value. Complements `defined`: `@if(Defined(x)) { @(ValueOf(x)) }`.
+  horse-webstencils has no equivalent; add after `OnValue` is implemented since it
+  delegates to the same type-switch.
+
+- **Delphi 13 `AddVar` lookup-delegate overload** — Delphi 13 adds a fourth parameter
+  to `AddVar(name, obj, owned, LookupHandler)` that provides a per-property RTTI
+  interception callback, allowing SmartProp or Nullable unwrapping without a global
+  `OnValue` handler. Guard with `{$IF CompilerVersion >= 37.0}`.
+  Source: `Dext.Web.View.WebStencils` `TWebStencilsRenderContext.SetupProcessor` and
+  `HandleLookup` pattern.
+
+### Delphi 13 security (whitelist)
+
+- **`TWebStencilsProcessor.Whitelist.Configure` integration** — Delphi 13 Florence
+  adds a whitelist API that restricts which class members RTTI can expose to templates.
+  An `AddWhitelistClass(AClass: TClass)` method on `THorseWebStencilsView` (or a
+  `WhitelistClasses: TArray<TClass>` class property) would let callers opt in without
+  calling `TWebStencilsProcessor.Whitelist.Configure` directly. Guard with
+  `{$IF CompilerVersion >= 37.0}` — the API does not exist on 12.2.
+  Source: `Dext.Web.View.WebStencils` `TWebStencilsViewEngine.ApplyWhitelist`.
+
+### Per-render hooks and routing
+
+- **Per-render `BeforeRender` callback** — DMVCF's `Execute` accepts an
+  `FBeforeRenderCallback: TMVCWebStencilsEvent` fired immediately before `Content`,
+  after the shared `OnProcessorConfigure` hook. This lets individual route handlers
+  add last-minute `AddVar` entries or override `UserLoggedIn` without touching the
+  class-level hook. In horse-webstencils the equivalent would be an optional
+  `ABeforeRender: TProc<TWebStencilsProcessor>` parameter on `Render`/`Content`.
+
+- **`PathTemplate` for `@page.foo` URL-segment variables** — DMVCF sets
+  `lWebStencilsProcessor.PathTemplate := Config[ViewPath]`, enabling `@page.param`
+  template variables extracted from URL path segments via `PathTemplate` routing
+  (§3a of `delphi-webstencils` skill). horse-webstencils never sets `PathTemplate`.
+  Low priority: only useful for apps that route by URL segment in templates rather
+  than in Horse route params.
+
+### Directives
+
+- **`@Scaffolding` directive** — exists in the WebStencils source (`@Scaffolding
+  ClassName.Member`) but is not exercised by the sample or the live HTTP gate.
+  Requires an `OnScaffolding` event handler or the default scaffolding implementation;
+  not yet runtime-validated.
+
+### Engine architecture (longer term)
+
+- **`IViewEngine` interface abstraction** — today `THorseWebStencilsView` is
+  tightly bound to `TWebStencilsProcessor`. An `IViewEngine` interface (modelled on
+  Dext's `Dext.Web.View.IViewEngine`) would allow swapping in horse-webstencils' own
+  Razor-style engine or any other without changing route handler code. Source:
+  `Dext.Web.View` `IViewEngine.Render(AContext, AViewName, AViewData): string`.
+  Deferred — adds abstraction cost only justified when a second engine is needed.
 
 ## License
 

@@ -465,19 +465,74 @@ POST_SUS_CODE=$(curl.exe -sS -o NUL -w '%{http_code}' "$BASE/about" | tr -d '\r'
   || fail "probe 11 — server unhealthy after sustained run (/about = HTTP ${POST_SUS_CODE})"
 echo "PASS probe 11: ${SUSTAINED_N}/${SUSTAINED_N} serial requests 200; WS delta ${WS_DELTA} KB; ${SUSTAINED_VERDICT}"
 
+# --- Probe 12: layout-composition directives --------------------------------
+# GET /layout-slots renders layout-slots.html which uses:
+#   @ExtraHeader { ... }   — extra content inserted at layout's @RenderHeader
+#   @AddPage layout-slot-fragment — file added at layout's @RenderPages
+# Asserts:
+#   * 200 response
+#   * <meta name="page-specific"> in body  — proves @ExtraHeader → @RenderHeader
+#   * data-marker="addpage-content" in body — proves @AddPage → @RenderPages
+#   * data-marker="slot-content" in body    — proves @RenderBody still works
+#   * <nav> in body                         — proves @LayoutPage layout still fires
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\layout-slots.html" -w '%{http_code}' "$BASE/layout-slots" | tr -d '\r')
+KEEP12="$HERE/last-layout-probe.html"
+cp "$OUT_WSL/layout-slots.html" "$KEEP12" 2>/dev/null || true
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 12 — GET /layout-slots returned HTTP $HTTP_CODE (expected 200). Error body saved to $KEEP12 (look for 'WebStencils error' message)."
+BODY=$(cat "$OUT_WSL/layout-slots.html")
+echo "$BODY" | grep -q '<nav>' \
+  || fail "probe 12 — /layout-slots missing <nav>; @LayoutPage layout is not resolving"
+echo "$BODY" | grep -q 'name="page-specific"' \
+  || fail "probe 12 — /layout-slots missing page-specific meta tag; @ExtraHeader or @RenderHeader not working"
+echo "$BODY" | grep -q 'data-marker="slot-content"' \
+  || fail "probe 12 — /layout-slots missing slot-content marker; @RenderBody not rendering the child body"
+echo "$BODY" | grep -q 'data-marker="addpage-content"' \
+  || fail "probe 12 — /layout-slots missing addpage-content marker; @AddPage or @RenderPages not working"
+echo "PASS probe 12: /layout-slots @ExtraHeader/@RenderHeader + @AddPage/@RenderPages + @RenderBody all rendered"
+
+# --- Probe 13: custom helper functions ---------------------------------------
+# GET /helpers/Alice exercises the five helpers registered by
+# Horse.WebStencils.Helpers (upper, lower, trim, toJson, defined).
+# Asserts:
+#   * 200 response
+#   * ">ALICE<" in body — upper(person.Name) where Name="Alice" → "ALICE"
+#   * ">alice<" in body — lower(person.Name) → "alice"
+#   * 'email' in body — toJson(person) serializes TPerson to JSON; TJson uses
+#                       camelCase so 'Email' → 'email'; output is HTML-escaped
+#                       so quotes appear as &quot; in the body
+#   * "defined(person): True" — defined(person) returns True for a live object
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\helpers-demo.html" -w '%{http_code}' "$BASE/helpers/Alice" | tr -d '\r')
+KEEP13="$HERE/last-helpers-probe.html"
+cp "$OUT_WSL/helpers-demo.html" "$KEEP13" 2>/dev/null || true
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 13 — GET /helpers/Alice returned HTTP $HTTP_CODE (expected 200). If 500, check that Horse.WebStencils.Helpers is in the sample's uses clause and the sample was rebuilt."
+BODY=$(cat "$OUT_WSL/helpers-demo.html")
+echo "$BODY" | grep -q '>ALICE<' \
+  || fail "probe 13 — /helpers/Alice missing '>ALICE<'; upper() helper not working (or helpers unit not in uses)"
+echo "$BODY" | grep -q '>alice<' \
+  || fail "probe 13 — /helpers/Alice missing '>alice<'; lower() helper not working"
+echo "$BODY" | grep -q 'email' \
+  || fail "probe 13 — /helpers/Alice missing 'email' in toJson() output; toJson() helper not working or REST.Json serialization returned an empty object (TJson.ObjectToJsonString uses camelCase: Email→email; output is HTML-escaped so quotes appear as &quot;)"
+echo "$BODY" | grep -q 'defined(person): True' \
+  || fail "probe 13 — /helpers/Alice missing 'defined(person): True'; defined() helper not returning True for a live object"
+echo "PASS probe 13: /helpers/Alice upper() lower() toJson() defined() all produced expected output"
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
-echo "  probe  1 @LayoutPage via OnFile       : PASS"
-echo "  probe  2 @AddVar + RTTI               : PASS"
-echo "  probe  3 HTML-text escape             : $SEC_FINDING"
-echo "  probe  4 @LoginRequired not-logged-in : PASS"
-echo "  probe  5 @LoginRequired(role) wrong   : PASS"
-echo "  probe  6 @LoginRequired(role) correct : PASS"
-echo "  probe  7 path-traversal reject        : PASS"
-echo "  probe  8 OnProcessorConfigure fires   : PASS"
-echo "  probe  9 context escape findings      : (see per-context lines above)"
-echo "  probe 10 concurrency smoke (50 reqs)  : PASS"
-echo "  probe 11 sustained load (500 serial)  : ${SUSTAINED_VERDICT}"
+echo "  probe  1 @LayoutPage via OnFile            : PASS"
+echo "  probe  2 @AddVar + RTTI                    : PASS"
+echo "  probe  3 HTML-text escape                  : $SEC_FINDING"
+echo "  probe  4 @LoginRequired not-logged-in      : PASS"
+echo "  probe  5 @LoginRequired(role) wrong        : PASS"
+echo "  probe  6 @LoginRequired(role) correct      : PASS"
+echo "  probe  7 path-traversal reject             : PASS"
+echo "  probe  8 OnProcessorConfigure fires        : PASS"
+echo "  probe  9 context escape findings           : (see per-context lines above)"
+echo "  probe 10 concurrency smoke (50 reqs)       : PASS"
+echo "  probe 11 sustained load (500 serial)       : ${SUSTAINED_VERDICT}"
+echo "  probe 12 @ExtraHeader/@AddPage/@RenderPages: PASS"
+echo "  probe 13 custom helpers (upper/lower/toJson): PASS"
 echo "PASS"
 exit 0

@@ -18,16 +18,17 @@ unit Horse.WebStencils;
 //    THorseWebStencilsView.Render(Res, 'users', LViewData, Req);             // with data
 //    THorseWebStencilsView.Render(Res, 'admin', LViewData, Req, True, 'admin'); // logged-in
 //
-//  Template file resolution (@Import, @LayoutPage):
-//    OnFile is installed on every processor and resolves relative paths against
-//    ViewPath, with path-traversal containment.  A resolved path that escapes
-//    ViewPath is silently not handled (the processor then falls through to its
-//    internal default, which will likely fail - surfacing the attempt).
+//  Template file resolution (@Import, @LayoutPage, @AddPage):
+//    A shared TWebStencilsEngine with RootDirectory = ViewPath is wired into
+//    every processor.  The processor's own OnFile handler takes priority and
+//    resolves relative paths against ViewPath with path-traversal containment.
+//    @AddPage / @RenderPages use the engine's RootDirectory as a fallback when
+//    they do not go through the processor OnFile chain.
 //
 //  Per-request customisation (helpers, extra vars, event overrides):
 //    Set the class-wide OnProcessorConfigure hook once; it is invoked on every
-//    processor after the engine has configured it, BEFORE Content is called.
-//    Use it to:
+//    processor after the engine has been attached and OnFile set, BEFORE
+//    Content is called.  Use it to:
 //      * register custom helper methods globally
 //        (see delphi-webstencils skill section 15 - note the double-checked
 //        lock discipline there; TBindingMethodsFactory is a global registry)
@@ -63,12 +64,15 @@ type
 
   THorseWebStencilsView = class
   private
-    class var FViewPath: string;
-    class var FDefaultExtension: string;
+    class var FViewPath:            string;
+    class var FDefaultExtension:    string;
     class var FOnProcessorConfigure: THorseWebStencilsConfigureProc;
-    class var FInstance: THorseWebStencilsView;
-    class function ResolveViewFile(const AViewName: string): string;
-    class function IsPathContained(const ABaseAbs, ACandidateAbs: string): Boolean;
+    class var FInstance:            THorseWebStencilsView;
+    class var FEngine:              TWebStencilsEngine;
+    class procedure SetViewPath(const AValue: string); static;
+    class procedure SetDefaultExtension(const AValue: string); static;
+    class function  ResolveViewFile(const AViewName: string): string;
+    class function  IsPathContained(const ABaseAbs, ACandidateAbs: string): Boolean;
     procedure DoOnFile(Sender: TObject; const AFilename: string;
       var AText: string; var AHandled: Boolean);
   public
@@ -77,11 +81,11 @@ type
 
     class property ViewPath: string
       read  FViewPath
-      write FViewPath;
+      write SetViewPath;
 
     class property DefaultExtension: string
       read  FDefaultExtension
-      write FDefaultExtension;
+      write SetDefaultExtension;
 
     class property OnProcessorConfigure: THorseWebStencilsConfigureProc
       read  FOnProcessorConfigure
@@ -112,12 +116,29 @@ begin
   FViewPath         := 'views';
   FDefaultExtension := 'html';
   FInstance         := THorseWebStencilsView.Create;
+  FEngine           := TWebStencilsEngine.Create(nil);
+  FEngine.RootDirectory  := FViewPath;
+  FEngine.DefaultFileExt := FDefaultExtension;
 end;
 
 class destructor THorseWebStencilsView.Destroy;
 begin
+  FEngine.Free;
+  FEngine := nil;
   FInstance.Free;
   FInstance := nil;
+end;
+
+class procedure THorseWebStencilsView.SetViewPath(const AValue: string);
+begin
+  FViewPath := AValue;
+  FEngine.RootDirectory := AValue;
+end;
+
+class procedure THorseWebStencilsView.SetDefaultExtension(const AValue: string);
+begin
+  FDefaultExtension := AValue;
+  FEngine.DefaultFileExt := AValue;
 end;
 
 class function THorseWebStencilsView.IsPathContained(
@@ -205,8 +226,9 @@ begin
 
   LProcessor := TWebStencilsProcessor.Create(nil);
   try
+    LProcessor.Engine        := FEngine;  // RootDirectory lets @AddPage/@RenderPages find fragments
     LProcessor.InputFileName := LViewFile;
-    LProcessor.OnFile        := FInstance.DoOnFile;
+    LProcessor.OnFile        := FInstance.DoOnFile;  // processor OnFile takes priority over engine
 
     {$IF CompilerVersion < 37.0}
     if ARequest <> nil then

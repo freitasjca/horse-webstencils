@@ -9,7 +9,8 @@ uses
   System.Generics.Collections,
   Web.Stencils,
   Horse,
-  Horse.WebStencils;
+  Horse.WebStencils,
+  Horse.WebStencils.Helpers;
 
 type
   TPerson = class
@@ -17,7 +18,7 @@ type
     FName:  string;
     FEmail: string;
     FAge:   Integer;
-  public
+  published
     property Name:  string  read FName  write FName;
     property Email: string  read FEmail write FEmail;
     property Age:   Integer read FAge   write FAge;
@@ -144,6 +145,42 @@ begin
         end;
       finally
         LHolder.Free;
+      end;
+    end);
+
+  // Layout-slots route — drives the @AddPage/@ExtraHeader/@RenderHeader/
+  // @RenderPages probes.  The template uses all four layout-composition
+  // directives so the gate can assert each one contributed to the response.
+  THorse.Get('/layout-slots',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    begin
+      THorseWebStencilsView.Render(Res, 'layout-slots');
+    end);
+
+  // Helpers-demo route — drives the custom helper probes (upper, lower,
+  // toJson, defined).  The :name segment is the input so the gate can verify
+  // case transformation against a known value.
+  THorse.Get('/helpers/:name',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LPerson:   TPerson;
+      LViewData: TDictionary<string, TObject>;
+    begin
+      LPerson := TPerson.Create;
+      try
+        LPerson.Name  := Req.Params['name'];
+        LPerson.Email := LPerson.Name.ToLower + '@example.com';
+        LPerson.Age   := 30;
+
+        LViewData := TDictionary<string, TObject>.Create;
+        try
+          LViewData.Add('person', LPerson);
+          THorseWebStencilsView.Render(Res, 'helpers-demo', LViewData);
+        finally
+          LViewData.Free;
+        end;
+      finally
+        LPerson.Free;
       end;
     end);
 end;

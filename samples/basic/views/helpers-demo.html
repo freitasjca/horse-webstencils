@@ -1,0 +1,9 @@
+@LayoutPage layout
+<section id="helpers-demo">
+  <h2>Template Helpers Demo</h2>
+  <p>Input name: <strong>@person.Name</strong></p>
+  <p id="p-upper">upper: <strong>@(upper(person.Name))</strong></p>
+  <p id="p-lower">lower: <strong>@(lower(person.Name))</strong></p>
+  <pre id="p-json">@(toJson(person))</pre>
+  <p id="p-defined">defined(person): @(defined(person))</p>
+</section>
