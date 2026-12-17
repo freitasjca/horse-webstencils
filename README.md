@@ -304,7 +304,9 @@ Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the scri
 
 ## Roadmap
 
-Items planned but not yet implemented:
+Items planned but not yet implemented. Items already shipped in v0.2.1 /
+v0.2.2 (BeforeRender, AddLookupVar, AddWhitelistClass) are documented in
+[CHANGELOG.md](CHANGELOG.md).
 
 ### Auth and session
 
@@ -339,31 +341,16 @@ Items planned but not yet implemented:
   horse-webstencils has no equivalent; add after `OnValue` is implemented since it
   delegates to the same type-switch.
 
-- **Delphi 13 `AddVar` lookup-delegate overload** — Delphi 13 adds a fourth parameter
-  to `AddVar(name, obj, owned, LookupHandler)` that provides a per-property RTTI
-  interception callback, allowing SmartProp or Nullable unwrapping without a global
-  `OnValue` handler. Guard with `{$IF CompilerVersion >= 37.0}`.
-  Source: `Dext.Web.View.WebStencils` `TWebStencilsRenderContext.SetupProcessor` and
-  `HandleLookup` pattern.
+### Delphi 13 whitelist — additional overloads
 
-### Delphi 13 security (whitelist)
+- **`PTypeInfo` and `TObject` whitelist Configure overloads** — `AddWhitelistClass`
+  wraps only the `TClass` overload of `IWhitelist.Configure`. The `PTypeInfo` and
+  `TObject` overloads remain reachable via `TWebStencilsProcessor.Whitelist.Configure(...)`
+  directly. Thin wrappers (e.g. `AddWhitelistType(PTypeInfo, ...)` and
+  `AddWhitelistObject(TObject, ...)`) would complete the surface.
+  Guard with `{$IF CompilerVersion >= 37.0}`.
 
-- **`TWebStencilsProcessor.Whitelist.Configure` integration** — Delphi 13 Florence
-  adds a whitelist API that restricts which class members RTTI can expose to templates.
-  An `AddWhitelistClass(AClass: TClass)` method on `THorseWebStencilsView` (or a
-  `WhitelistClasses: TArray<TClass>` class property) would let callers opt in without
-  calling `TWebStencilsProcessor.Whitelist.Configure` directly. Guard with
-  `{$IF CompilerVersion >= 37.0}` — the API does not exist on 12.2.
-  Source: `Dext.Web.View.WebStencils` `TWebStencilsViewEngine.ApplyWhitelist`.
-
-### Per-render hooks and routing
-
-- **Per-render `BeforeRender` callback** — DMVCF's `Execute` accepts an
-  `FBeforeRenderCallback: TMVCWebStencilsEvent` fired immediately before `Content`,
-  after the shared `OnProcessorConfigure` hook. This lets individual route handlers
-  add last-minute `AddVar` entries or override `UserLoggedIn` without touching the
-  class-level hook. In horse-webstencils the equivalent would be an optional
-  `ABeforeRender: TProc<TWebStencilsProcessor>` parameter on `Render`/`Content`.
+### Routing
 
 - **`PathTemplate` for `@page.foo` URL-segment variables** — DMVCF sets
   `lWebStencilsProcessor.PathTemplate := Config[ViewPath]`, enabling `@page.param`
