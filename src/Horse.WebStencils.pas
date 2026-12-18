@@ -208,9 +208,23 @@ uses
   System.TypInfo;
 
 // ── Per-request render context ────────────────────────────────────────────────
-// Holds a reference to the per-request ViewData so the OnValue handler can
+// Holds a reference to the per-request ViewData so the OnValue fallback can
 // look up objects by name and dispatch their property values by RTTI type.
 // Lifetime: created just before TWebStencilsProcessor, freed just after.
+//
+// IMPORTANT (clarified 2026-12-18): WebStencils' native GetObjectProperty
+// (Web.Stencils.pas line ~1353) resolves @obj.prop for ANY name registered
+// via AddVar entirely by calling LProp.GetValue(LObj).ToString(FormatSettings)
+// — BYPASSING OnValue completely for publicly-visible properties.  OnValue
+// (and therefore our DoOnValue below) only fires via GetOtherValue when the
+// top-level name is NOT in DataVars.  Since Content() AddVar's every
+// AViewData entry, DoOnValue effectively never fires for current templates.
+// It remains as a safety net for templates that reference a name not passed
+// through AViewData.  The probe-14 output ("count:42", "2000", "active:True")
+// is produced by WebStencils' native TValue.ToString(FormatSettings), NOT by
+// TValueToString below — the two happen to produce identical output for the
+// kinds the sample exercises, so the probe was previously misdiagnosed as
+// exercising our dispatcher.
 type
   TWebStencilsRenderContext = class
   private

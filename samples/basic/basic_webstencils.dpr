@@ -72,6 +72,7 @@ type
     property Visible: string read FVisible write FVisible;
   end;
 
+
 var
   GSentinel: THookSentinel;
 
