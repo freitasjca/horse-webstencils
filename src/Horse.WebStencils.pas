@@ -74,6 +74,13 @@ type
   THorseWebStencilsConfigureProc = reference to procedure(
     const AProcessor: TWebStencilsProcessor);
 
+  // Lazy variable initializer — returns the view-model object on the first
+  // template read of @AName.<anything>; cached by the processor for the
+  // remaining template passes.  Same signature as Web.Stencils' native
+  // TWebStencilsInitFunc; aliased here so callers don't have to reach into
+  // Web.Stencils directly.  Works on Delphi 12.2+ (no compiler guard).
+  THorseWebStencilsInitFunc = reference to function: TObject;
+
   {$IF CompilerVersion >= 37.0}
   // Delphi 13 Florence adds a 4th-parameter overload to TWebStencilsProcessor.AddVar
   // that accepts a lookup function. The lookup bypasses OnValue entirely — when
@@ -118,6 +125,42 @@ type
     class property OnProcessorConfigure: THorseWebStencilsConfigureProc
       read  FOnProcessorConfigure
       write FOnProcessorConfigure;
+
+    // Register a lazy-constructed variable on the given processor.  Call
+    // from inside an ABeforeRender closure (each per-request processor
+    // gets its own lazy registration).
+    //
+    // AInitFunc runs on the FIRST template read of @AName.<prop>; the
+    // returned object is cached on the processor's DataVars entry and
+    // reused for the rest of the template.  If the template never reads
+    // @AName, AInitFunc never fires — useful for expensive view-model
+    // construction (DB fetches, I/O, computation) that should only happen
+    // when the view actually needs it.
+    //
+    // AOwned=True (the default) means the processor frees the returned
+    // object on processor destruction.  Pass False if your code retains
+    // ownership of a cached object elsewhere.
+    //
+    // Resolution of @AName.<prop> after construction goes through
+    // WebStencils' native GetObjectProperty + TValue.ToString(FormatSettings)
+    // path — same as objects registered via AddVar.
+    //
+    // Delphi 13 Florence has an additional 4-arg overload of AddInitFunc
+    // on TWebStencilsProcessor that accepts a TWebStencilsLookupFunc; that
+    // variant is reachable directly via AProcessor.AddInitFunc(name, init,
+    // owned, lookupFunc) — not wrapped here to keep the API surface narrow.
+    //
+    // Example (inside ABeforeRender):
+    //   THorseWebStencilsView.AddInitVar(AProcessor, 'currentUser',
+    //     function: TObject
+    //     begin
+    //       Result := UserRepository.FindById(SessionUserId);
+    //     end);
+    class procedure AddInitVar(
+      const AProcessor: TWebStencilsProcessor;
+      const AName:      string;
+      const AInitFunc:  THorseWebStencilsInitFunc;
+      const AOwned:     Boolean = True); static;
 
     {$IF CompilerVersion >= 37.0}
     // Register class-level member whitelist for the given class.  All
@@ -486,6 +529,27 @@ begin
     LProcessor.Free;
     LRenderCtx.Free;
   end;
+end;
+
+class procedure THorseWebStencilsView.AddInitVar(
+  const AProcessor: TWebStencilsProcessor;
+  const AName:      string;
+  const AInitFunc:  THorseWebStencilsInitFunc;
+  const AOwned:     Boolean);
+begin
+  if AProcessor = nil then Exit;
+  if not Assigned(AInitFunc) then Exit;
+  // THorseWebStencilsInitFunc and TWebStencilsInitFunc share a signature
+  // (reference to function: TObject) but are declared as distinct types
+  // under Delphi's rules for anonymous-method typedefs — direct assignment
+  // triggers E2010.  Wrap in a trampoline closure so the compiler sees a
+  // literal anonymous method matching the native type at the call site.
+  AProcessor.AddInitFunc(AName,
+    function: TObject
+    begin
+      Result := AInitFunc();
+    end,
+    AOwned);
 end;
 
 {$IF CompilerVersion >= 37.0}

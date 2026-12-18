@@ -58,6 +58,17 @@ type
     property Marker: string read FMarker write FMarker;
   end;
 
+  // Target for the AddInitVar lazy-registration probe.  Constructed only
+  // when the template actually reads a property — the handler never calls
+  // Create directly.  Published Message so WebStencils' native RTTI walker
+  // can resolve @greeter.Message after lazy init fires.
+  TLazyGreeter = class
+  private
+    FMessage: string;
+  published
+    property Message: string read FMessage write FMessage;
+  end;
+
   // Target class for the D13 Whitelist probe.  Three published properties,
   // of which the whitelist allows only Allowed + Visible.  Blocked must
   // render as an empty / filtered value because it is NOT in the allow-list.
@@ -328,6 +339,41 @@ begin
         end);
     end);
   {$IFEND}
+
+  // Lazy-init route — drives the AddInitVar probe.  The closure captures
+  // LName from the query string and returns a TLazyGreeter whose Message
+  // depends on LName.  The TLazyGreeter object is only constructed when
+  // the template actually reads @greeter.<prop>; if the template ignored
+  // @greeter the InitFunc would never fire.
+  //
+  // AOwned=True → processor frees the greeter on processor destruction
+  // (which happens inside Content() right after the render).  The handler
+  // doesn't need its own try/finally for the greeter.
+  //
+  // Works on both D12.2 and D13 — AddInitFunc is Delphi 12.2+ native.
+  THorse.Get('/lazy-init',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LName: string;
+    begin
+      LName := Req.Query['name'];
+      if LName = '' then
+        LName := 'World';
+      THorseWebStencilsView.Render(
+        Res, 'lazy-init', nil, Req, False, '',
+        procedure(const AProcessor: TWebStencilsProcessor)
+        begin
+          THorseWebStencilsView.AddInitVar(AProcessor, 'greeter',
+            function: TObject
+            var
+              LGreeter: TLazyGreeter;
+            begin
+              LGreeter := TLazyGreeter.Create;
+              LGreeter.Message := Format('Hello, %s!', [LName]);
+              Result := LGreeter;
+            end, {Owned=}True);
+        end);
+    end);
 
   // Helpers-demo route — drives the custom helper probes (upper, lower,
   // toJson, defined).  The :name segment is the input so the gate can verify

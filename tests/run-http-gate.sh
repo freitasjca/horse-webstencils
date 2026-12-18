@@ -646,6 +646,28 @@ else
   echo "SKIP probe 17: /whitelist is a Delphi 13 Florence feature (TWebStencilsProcessor.Whitelist class property + IWhitelist). Compiler is '$COMPILER_VER' — not D13. Route and AddWhitelistClass are gated out at build time."
 fi
 
+# --- Probe 18: AddInitVar lazy variable registration (both toolchains) -------
+# GET /lazy-init?name=Delphi exercises THorseWebStencilsView.AddInitVar, a
+# thin wrapper over TWebStencilsProcessor.AddInitFunc.  The route's
+# ABeforeRender closure captures LName from the query string and registers
+# an InitFunc that returns a TLazyGreeter whose Message reads "Hello, X!".
+# TLazyGreeter is published, so after lazy construction WebStencils'
+# native GetObjectProperty resolves @greeter.Message to the formatted
+# string via TValue.ToString(FormatSettings).
+#
+# Asserts (both D12.2 and D13):
+#   * body contains "Hello, Delphi!" — lazy init fired and Message read
+# Uses a tag only this probe emits so it won't collide with other routes.
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\lazy-init.html" -w '%{http_code}' "$BASE/lazy-init?name=Delphi" | tr -d '\r')
+KEEP18="$HERE/last-lazy-init-probe.html"
+cp "$OUT_WSL/lazy-init.html" "$KEEP18" 2>/dev/null || true
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 18 — GET /lazy-init?name=Delphi returned HTTP $HTTP_CODE (expected 200). If 500 the InitFunc closure raised or the template failed to resolve @greeter.Message. Body saved to $KEEP18."
+BODY=$(cat "$OUT_WSL/lazy-init.html")
+echo "$BODY" | grep -q 'Hello, Delphi!' \
+  || fail "probe 18 — /lazy-init missing 'Hello, Delphi!'; AddInitVar didn't construct the greeter or query capture didn't reach the closure. Body saved to $KEEP18."
+echo "PASS probe 18: /lazy-init AddInitVar fired on first @greeter.Message read; closure captured query param reached template"
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
@@ -667,5 +689,6 @@ echo "  probe 14 OnValue RTTI dispatch (Int/TDate/Bool): PASS"
 echo "  probe 15 ABeforeRender per-call hook         : PASS"
 echo "  probe 16 AddLookupVar (D13-only)             : ${PROBE16_VERDICT}"
 echo "  probe 17 AddWhitelistClass (D13-only)        : ${PROBE17_VERDICT}"
+echo "  probe 18 AddInitVar lazy registration        : PASS"
 echo "PASS"
 exit 0

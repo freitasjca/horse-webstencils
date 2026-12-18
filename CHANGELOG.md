@@ -3,6 +3,47 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.3] - 2026-12-18
+
+### Added
+
+- **`THorseWebStencilsView.AddInitVar` class method** — thin wrapper over
+  Delphi 12.2+ native `TWebStencilsProcessor.AddInitFunc`. Registers a
+  variable whose value object is lazily constructed on the first template
+  read of `@AName.<prop>`. If the template never references the name,
+  the init function never fires — useful for expensive view-model
+  construction (DB fetches, I/O, computation) that should only run when
+  the view actually needs it.
+  - Signature: `AddInitVar(AProcessor: TWebStencilsProcessor; AName: string;
+    AInitFunc: THorseWebStencilsInitFunc; AOwned: Boolean = True)`.
+  - New type: `THorseWebStencilsInitFunc = reference to function: TObject`
+    (same signature as Web.Stencils' native `TWebStencilsInitFunc`; aliased
+    so callers don't have to reach into `Web.Stencils` directly).
+  - Call from inside an `ABeforeRender` closure — each per-request
+    processor gets its own lazy registration.
+  - `AOwned=True` means the processor frees the constructed object on
+    processor destruction (immediately after the render); callers don't
+    need their own cleanup. Pass `False` only if you keep the object
+    cached elsewhere.
+  - Works on both Delphi 12.2 and Delphi 13 Florence. The D13-only 4-arg
+    overload of `AddInitFunc` (with a `TWebStencilsLookupFunc`) is
+    reachable via `AProcessor.AddInitFunc(name, init, owned, lookupFunc)`
+    directly — not wrapped here to keep the API surface narrow.
+- **Sample route `/lazy-init?name=X`** — demonstrates the hook. Handler
+  captures the query param via closure; `AddInitVar` registers a
+  `TLazyGreeter` returned on first access, whose `Message` reads
+  `"Hello, <name>!"`. Template renders `@greeter.Message`.
+- **Gate expanded to 18 probes** — probe 18 asserts the greeting reaches
+  the body on both toolchains (no `{$IF CompilerVersion}` guard, since
+  `AddInitFunc` is Delphi 12.2+ native).
+
+### Verified
+
+- **Delphi 12.2 Athens Update 2 Win32** — 16 PASS + 2 SKIP (probes 16 and
+  17 remain D13-only; probe 18 PASSES), 2026-12-18.
+- **Delphi 13 Florence Win32** — 18/18 PASS including `AddInitVar` lazy
+  construction + `@greeter.Message` native resolution, 2026-12-18.
+
 ## [0.2.2] - 2026-12-17
 
 ### Added
