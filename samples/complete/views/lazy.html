@@ -1,0 +1,34 @@
+@layoutpage layout
+<h2>AddInitVar lazy construction</h2>
+
+<p>This page reads <code>@greeter.Greeting</code> and <code>@greeter.BuiltAt</code>
+below. The <code>TLazyGreeter</code> is NOT created in the route handler —
+it's constructed only when the template reads one of its properties, via
+<code>AddInitVar(AProcessor, 'greeter', function: TObject ...)</code>.</p>
+
+<p>Try different names: <a href="/lazy?name=Delphi">?name=Delphi</a>,
+<a href="/lazy?name=Horse">?name=Horse</a>, <a href="/lazy">(no name, defaults to World)</a>.</p>
+
+<table>
+  <tbody>
+    <tr><th>Greeting</th>  <td>@greeter.Greeting</td></tr>
+    <tr><th>BuiltAt</th>   <td><code>@greeter.BuiltAt</code></td></tr>
+  </tbody>
+</table>
+
+<div class="explainer">
+  <strong>What <code>BuiltAt</code> proves:</strong> the timestamp is
+  captured inside the <code>InitFunc</code> body, which runs the FIRST
+  time WebStencils resolves <code>@greeter.&lt;anything&gt;</code>.
+  Reload the page and the timestamp changes — a new per-request processor
+  gets a new <code>InitFunc</code> registration, so the construction happens
+  fresh every request. If the template never referenced <code>@greeter</code>
+  at all, the <code>InitFunc</code> would never fire.
+</div>
+
+<div class="explainer">
+  <strong>Lifecycle:</strong> <code>AOwned=True</code> means the processor
+  frees the <code>TLazyGreeter</code> on processor destruction, which
+  happens inside <code>Content()</code> right after the render. The route
+  handler needs no <code>try/finally</code> for the greeter.
+</div>

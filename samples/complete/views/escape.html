@@ -1,0 +1,42 @@
+@layoutpage layout
+<h2>HTML-entity escape across 5 contexts</h2>
+
+<p>The query string sets <code>@holder.Value</code>; the same value is
+rendered in five positions below. In every context, special characters
+(<code>&lt;</code>, <code>&gt;</code>, <code>&amp;</code>, <code>"</code>)
+are replaced with HTML entities by WebStencils' built-in escaper.</p>
+
+<p>Try: <a href="/escape?text=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E">
+<code>?text=&lt;img src=x onerror=alert(1)&gt;</code></a>,
+<a href="/escape?text=evil%22quote">
+<code>?text=evil"quote</code></a></p>
+
+<h3>HTML text context</h3>
+<p id="ctx-html">value: @holder.Value</p>
+
+<h3>HTML attribute context</h3>
+<p>Hover for the title tooltip:
+<span id="ctx-attr" title="@holder.Value">hover me</span></p>
+
+<h3>URL href context</h3>
+<p><a id="ctx-url" href="/echo?q=@holder.Value">the link target carries the value</a></p>
+
+<h3>Inline &lt;script&gt; context</h3>
+<p>Open the browser console; <code>JS_VAR</code> below carries the value:</p>
+<script>var JS_VAR = "@holder.Value"; console.log('JS_VAR =', JS_VAR);</script>
+
+<h3>Inline &lt;style&gt; context</h3>
+<p>The page style below has <code>content:</code> set to the value — view source to verify:</p>
+<style>.c { content: "@holder.Value"; }</style>
+
+<div class="explainer">
+  <strong>Escape rule:</strong> the <code>"</code> character becomes
+  <code>&amp;quot;</code> in every position above. Browsers do NOT
+  HTML-decode inside <code>&lt;script&gt;</code> or <code>&lt;style&gt;</code>,
+  so <code>&amp;quot;</code> renders as the literal six-character sequence
+  and the JS/CSS string literal cannot be closed. What's still YOUR
+  responsibility: URL-scheme validation (<code>javascript:</code> doesn't
+  get escaped — validate schemes in the route handler); unquoted insertion
+  (always wrap untrusted values in a quoted literal); attribute-name /
+  tag-name positions (don't let an untrusted value become one).
+</div>

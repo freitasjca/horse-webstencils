@@ -1,0 +1,27 @@
+@layoutpage layout
+<h2>ABeforeRender per-call hook</h2>
+
+<p>The route handler captured <code>Req.Query['tag']</code> into a local
+<code>TRouteMarker</code>, then passed a closure as the <code>ABeforeRender</code>
+trailing parameter on <code>Render</code>. That closure called
+<code>AProcessor.AddVar('marker', ..., False)</code> — scoped to this
+per-request processor, invisible to every other route.</p>
+
+<table>
+  <tbody>
+    <tr><th>Route</th>    <td><code>@marker.Route</code></td></tr>
+    <tr><th>Tag</th>      <td><code>@marker.Tag</code></td></tr>
+  </tbody>
+</table>
+
+<p>Try: <a href="/before-render?tag=A">?tag=A</a>, <a href="/before-render?tag=B">?tag=B</a>,
+<a href="/before-render">(no tag)</a>.</p>
+
+<div class="explainer">
+  <strong>Ordering:</strong> the class-level
+  <code>OnProcessorConfigure</code> hook fires FIRST (adds <code>@app</code>
+  that the footer reads); the per-call <code>ABeforeRender</code> closure
+  fires SECOND; <code>Content()</code> then renders. Route-local wins over
+  app-wide default — if both registered a name <code>marker</code>, the
+  <code>ABeforeRender</code> version would be the one WebStencils resolves.
+</div>

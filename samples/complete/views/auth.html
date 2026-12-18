@@ -1,0 +1,26 @@
+@layoutpage layout
+<h2>@LoginRequired gates</h2>
+
+<p>This route passes <code>AUserLoggedIn</code> and <code>AUserRoles</code> to
+<code>Render</code> based on query params. Try each combination:</p>
+
+<ul>
+  <li><a href="/auth?logged=0">?logged=0</a> — not logged in → @LoginRequired raises → Horse 500</li>
+  <li><a href="/auth?logged=1&role=user">?logged=1&amp;role=user</a> — logged in but wrong role → @LoginRequired(admin) raises → 500</li>
+  <li><a href="/auth?logged=1&role=admin">?logged=1&amp;role=admin</a> — logged in with correct role → 200, guarded content shown</li>
+</ul>
+
+@LoginRequired
+<p>You are authenticated.</p>
+
+@LoginRequired(admin)
+<p class="ok">You are an admin. The guarded content below is visible.</p>
+
+<div class="explainer">
+  <strong>Guarded content</strong> — admin-only block, rendered when the
+  role check passes. If the route fired <code>@LoginRequired(admin)</code>
+  against a user without that role, <code>Content()</code> would have
+  raised <code>EWebStencilsLoginRequired</code> (Delphi 12.2) or
+  <code>EWebNotAuthorized</code> (Delphi 13+). The horse-webstencils
+  wrapper re-raises; Horse's unhandled-exception path produces the 500.
+</div>

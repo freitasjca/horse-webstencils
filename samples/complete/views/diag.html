@@ -1,0 +1,19 @@
+@layoutpage layout
+<h2>Environment self-identification</h2>
+
+<p>This binary was compiled with:</p>
+<table>
+  <tbody>
+    <tr><th>Compiler</th><td><code>@diag.Compiler</code></td></tr>
+    <tr><th>Platform</th><td><code>@diag.PlatformName</code></td></tr>
+  </tbody>
+</table>
+
+<div class="explainer">
+  Compiler and platform strings are baked in at compile time via
+  <code>{$IF CompilerVersion &gt;= 37.0}</code> and
+  <code>{$IF DEFINED(LINUX64)}</code>. When you cross-compile this program
+  to Linux x86_64 via Delphi IDE + PAServer, this page confirms the running
+  binary matches your intent — useful when you inherit a container from
+  someone else's build.
+</div>

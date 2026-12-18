@@ -1,0 +1,28 @@
+# Convenience wrapper so `docker compose up` does the right thing.
+# Builds the image from the local Dockerfile and publishes port 9000.
+
+services:
+  horse-webstencils-demo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: horse-webstencils-complete:latest
+    container_name: horse-webstencils-demo
+    ports:
+      - "9000:9000"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Healthcheck hits the home page; a 200 response means the whole
+    # template chain is working (layout + @app.Name resolution + nav bar).
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET / HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q '200 OK'"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

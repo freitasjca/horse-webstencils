@@ -1,0 +1,13 @@
+@layoutpage layout
+<h2>AddLookupVar — not available on this compiler</h2>
+
+<p class="warn">This demo requires Delphi 13 Florence or newer.</p>
+
+<p>The backing 4-arg <code>TWebStencilsProcessor.AddVar</code> overload
+(<code>TWebStencilsLookupFunc</code>) was added in Delphi 13 and does not
+exist on Delphi 12.2. The horse-webstencils <code>AddLookupVar</code>
+wrapper is guarded <code>{$IF CompilerVersion &gt;= 37.0}</code>, so this
+route only serves the live demo when the binary was built with D13.</p>
+
+<p>Current binary: <code>@app.Name</code> · <code>@app.Version</code>
+(see <a href="/diag">/diag</a> for the compiler version).</p>

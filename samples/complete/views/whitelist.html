@@ -1,0 +1,32 @@
+@layoutpage layout
+<h2>AddWhitelistClass (Delphi 13 Florence only)</h2>
+
+<p>At app startup the main unit called:</p>
+<pre>THorseWebStencilsView.AddWhitelistClass(TWhitelistTarget,
+  ['PublicVal', 'Internal'], nil, {Reset=}True);</pre>
+
+<p>The route built a <code>TWhitelistTarget</code> with three published
+properties and passed it through <code>AViewData</code>. The template below
+tries to read all three — but <code>Secret</code> is NOT in the allow-list,
+so WebStencils' native <code>ResolveObjectProperty</code> nulls the
+<code>TRttiProperty</code> on <code>Validate = False</code> and the output
+is filtered.</p>
+
+<table>
+  <tbody>
+    <tr><th>PublicVal</th> <td><span class="ok">@target.PublicVal</span></td></tr>
+    <tr><th>Internal</th>  <td><span class="ok">@target.Internal</span></td></tr>
+    <tr><th>Secret</th>    <td><span class="bad">@target.Secret</span>
+                              — filtered; no credential leaks.</td></tr>
+  </tbody>
+</table>
+
+<div class="explainer">
+  <strong>Class-level scope:</strong> the whitelist is a class property on
+  <code>TWebStencilsProcessor</code>, shared across every processor instance
+  in the process. Configure ONCE at app startup — do not call per-request
+  or you will fight the processor's lifecycle. Classes not registered get
+  <em>default-allow</em> per the <code>IWhitelist</code> contract; every
+  other view model in this sample (<code>TPerson</code>, <code>TLazyGreeter</code>,
+  <code>TRouteMarker</code>, …) still renders normally.
+</div>

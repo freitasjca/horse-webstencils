@@ -1,0 +1,57 @@
+@layoutpage layout
+<h2>Feature matrix</h2>
+
+<p>Each row links to a page that demonstrates one WebStencils capability
+end-to-end. Query-string examples show how to exercise the different
+branches.</p>
+
+<table>
+  <thead>
+    <tr><th>Feature</th><th>Demonstrates</th><th>Try</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><a href="/primitives">Primitives</a></td>
+        <td><code>@variable</code>, <code>@obj.prop</code> — RTTI dispatch for Integer, TDate, Boolean, string.</td>
+        <td><code>/primitives</code></td></tr>
+    <tr><td><a href="/collections">Collections</a></td>
+        <td><code>@ForEach</code> over a <code>TObjectList&lt;T&gt;</code>; <code>@if</code> / <code>@else</code> inside the loop.</td>
+        <td><code>/collections</code></td></tr>
+    <tr><td><a href="/auth?logged=1&role=admin">Auth</a></td>
+        <td><code>@LoginRequired</code> and <code>@LoginRequired(role)</code> gates driven by Render params.</td>
+        <td><code>/auth?logged=0</code>, <code>/auth?logged=1&amp;role=user</code>, <code>/auth?logged=1&amp;role=admin</code></td></tr>
+    <tr><td><a href="/escape">Escape</a></td>
+        <td>HTML-entity escaping of <code>@variable</code> output across 5 contexts (text, attr, URL, &lt;script&gt;, &lt;style&gt;).</td>
+        <td><code>/escape?text=&lt;img%20src%3Dx%20onerror%3Dalert(1)&gt;</code></td></tr>
+    <tr><td><a href="/slots">Slots</a></td>
+        <td><code>@ExtraHeader</code> / <code>@RenderHeader</code>, <code>@AddPage</code> / <code>@RenderPages</code>.</td>
+        <td><code>/slots</code></td></tr>
+    <tr><td><a href="/helpers/Alice">Helpers</a></td>
+        <td>Custom template helpers: <code>upper</code>, <code>lower</code>, <code>trim</code>, <code>toJson</code>, <code>defined</code>.</td>
+        <td><code>/helpers/Carol</code></td></tr>
+    <tr><td><a href="/before-render?tag=live">BeforeRender</a></td>
+        <td>Per-call <code>ABeforeRender</code> hook — route-local <code>AddVar</code> without touching global state.</td>
+        <td><code>/before-render?tag=anything</code></td></tr>
+    <tr><td><a href="/lazy?name=Delphi">Lazy</a></td>
+        <td><code>AddInitVar</code> — the <code>TLazyGreeter</code> is constructed on the first template read; <code>BuiltAt</code> shows exactly when.</td>
+        <td><code>/lazy?name=Horse</code></td></tr>
+    <tr><td><a href="/lookup?tag=live">Lookup (D13)</a></td>
+        <td><code>AddLookupVar</code> — function-backed variable that bypasses OnValue (D13 native only).</td>
+        <td><code>/lookup?tag=anything</code></td></tr>
+    <tr><td><a href="/whitelist">Whitelist (D13)</a></td>
+        <td><code>AddWhitelistClass</code> — class-level allow-list filters <code>@target.Secret</code> out at render time (D13 native only).</td>
+        <td><code>/whitelist</code></td></tr>
+    <tr><td><a href="/diag">Diag</a></td>
+        <td>Self-identifies compiler + build platform. Useful for confirming you're looking at the right binary.</td>
+        <td><code>/diag</code></td></tr>
+  </tbody>
+</table>
+
+<div class="explainer">
+  <strong>Try path traversal:</strong> horse-webstencils resolves view names
+  against <code>ViewPath</code> and rejects anything that escapes the
+  containment check. Hitting <code>/escape?text=</code> works, but there is
+  no public route here that accepts a raw view name — the guard is wired on
+  <code>ResolveViewFile</code> itself. The <a href="/escape">Escape</a> demo
+  shows the output-sanitisation story; the traversal guard is validated in
+  the unit's live HTTP gate.
+</div>

@@ -1,0 +1,37 @@
+@layoutpage layout
+<h2>@ForEach + @if / @else</h2>
+
+<p>Iterate over <code>list.People</code> (a <code>TObjectList&lt;TPerson&gt;</code>)
+and render a row per person. Each row shows the <code>@if person.Active</code>
+branch for a Boolean-typed property.</p>
+
+<table>
+  <thead>
+    <tr><th>Name</th><th>Email</th><th>Age</th><th>Joined</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    @ForEach(var person in list.People) {
+    <tr>
+      <td>@person.Name</td>
+      <td>@person.Email</td>
+      <td>@person.Age</td>
+      <td>@person.JoinedOn</td>
+      <td>
+        @if person.Active {
+          <span class="ok">Active</span>
+        } @else {
+          <span class="bad">Inactive</span>
+        }
+      </td>
+    </tr>
+    }
+  </tbody>
+</table>
+
+<div class="explainer">
+  The new-style <code>@ForEach(var x in collection)</code> syntax (RAD Studio
+  12.2+) exposes the loop variable by name inside the block. The older form
+  <code>@ForEach list.People</code> exposes a <code>loop</code> variable
+  (<code>loop.Current</code>, <code>loop.Index</code>, etc.) — useful when
+  you need iteration metadata.
+</div>

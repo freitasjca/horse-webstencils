@@ -1,0 +1,28 @@
+@layoutpage layout
+<h2>Primitive dispatch via native RTTI</h2>
+
+<p>These values come from a <code>TPerson</code> instance in <code>AViewData</code>.
+Native WebStencils resolution calls <code>LProp.GetValue(LObj).ToString(FormatSettings)</code>
+for each <code>@person.&lt;prop&gt;</code> reference.</p>
+
+<table>
+  <thead>
+    <tr><th>Template</th><th>Kind</th><th>Rendered</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>@person.Name</code></td>    <td>string</td>       <td>@person.Name</td></tr>
+    <tr><td><code>@person.Email</code></td>   <td>string</td>       <td>@person.Email</td></tr>
+    <tr><td><code>@person.Age</code></td>     <td>Integer</td>      <td>@person.Age</td></tr>
+    <tr><td><code>@person.JoinedOn</code></td><td>TDate</td>        <td>@person.JoinedOn</td></tr>
+    <tr><td><code>@person.Active</code></td>  <td>Boolean (enum)</td><td>@person.Active</td></tr>
+  </tbody>
+</table>
+
+<div class="explainer">
+  TDate formatting is locale-dependent (<code>DateToStr</code> with the
+  processor's format settings). Boolean renders as <code>True</code> /
+  <code>False</code>. HTML-entity escaping applies to every output — the
+  values above are safe to display literally because they contain no HTML
+  metacharacters; see the <a href="/escape">Escape</a> demo for the
+  escape behaviour across contexts.
+</div>

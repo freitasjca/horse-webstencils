@@ -1,0 +1,44 @@
+@layoutpage layout
+<h2>Custom template helpers</h2>
+
+<p>The <code>Horse.WebStencils.Helpers</code> unit registers five helpers
+with <code>TBindingMethodsFactory.RegisterMethod</code> at unit init. They
+are callable in templates via <code>@(helper(arg))</code> expression syntax.</p>
+
+<p>Input: <code>@person.Name = </code>"<code>@person.Name</code>" (change
+with <code>/helpers/&lt;name&gt;</code>).</p>
+
+<table>
+  <thead>
+    <tr><th>Helper</th><th>Template</th><th>Output</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>upper</code></td>
+        <td><code>@(upper(person.Name))</code></td>
+        <td>&gt;@(upper(person.Name))&lt;</td></tr>
+    <tr><td><code>lower</code></td>
+        <td><code>@(lower(person.Name))</code></td>
+        <td>&gt;@(lower(person.Name))&lt;</td></tr>
+    <tr><td><code>trim</code></td>
+        <td><code>@(trim("  padded  "))</code></td>
+        <td>&gt;@(trim("  padded  "))&lt;</td></tr>
+    <tr><td><code>toJson</code></td>
+        <td><code>@(toJson(person))</code></td>
+        <td><code>@(toJson(person))</code></td></tr>
+    <tr><td><code>defined(person)</code></td>
+        <td><code>@(defined(person))</code></td>
+        <td>@(defined(person))</td></tr>
+    <tr><td><code>defined(missing)</code></td>
+        <td><code>@(defined(missing))</code></td>
+        <td>@(defined(missing))</td></tr>
+  </tbody>
+</table>
+
+<div class="explainer">
+  <strong>Gotcha:</strong> <code>@if defined(x)</code> does NOT invoke the
+  helper — use <code>@(defined(x))</code> for inline helper calls.
+  <code>toJson</code> uses <code>REST.Json.TJson.ObjectToJsonString</code>,
+  which requires <strong>published</strong> properties and applies camelCase
+  to names (<code>Email</code> → <code>"email"</code>). Output is HTML-entity
+  escaped, so JSON quotes show as <code>&amp;quot;</code>.
+</div>

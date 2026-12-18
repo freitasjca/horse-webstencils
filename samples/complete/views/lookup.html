@@ -1,0 +1,33 @@
+@layoutpage layout
+<h2>AddLookupVar (Delphi 13 Florence only)</h2>
+
+<p><code>@env.&lt;prop&gt;</code> is backed by a lookup function that was
+registered with <code>AddLookupVar</code> from inside an
+<code>ABeforeRender</code> closure. Unlike normal RTTI resolution,
+WebStencils calls the function for every property read — no backing
+object exists.</p>
+
+<table>
+  <tbody>
+    <tr><th>compiler</th>  <td>@env.compiler</td></tr>
+    <tr><th>platform</th>  <td>@env.platform</td></tr>
+    <tr><th>now</th>       <td>@env.now</td></tr>
+    <tr><th>tag</th>       <td>@env.tag</td></tr>
+    <tr><th>unknown</th>   <td>@env.unknown</td></tr>
+  </tbody>
+</table>
+
+<p>The lookup closure returns <code>False</code> for <code>unknown</code>,
+so WebStencils emits an error line and renders the literal
+<code>env.unknown</code> text (last row above).</p>
+
+<p>Try: <a href="/lookup?tag=live">?tag=live</a>,
+<a href="/lookup?tag=production">?tag=production</a>.</p>
+
+<div class="explainer">
+  <strong>D13 only:</strong> the backing 4-arg <code>TWebStencilsProcessor.AddVar</code>
+  overload (with a <code>TWebStencilsLookupFunc</code>) does not exist on
+  Delphi 12.2. On D12.2 the route serves a static "not available" page
+  because the handler and the <code>AddLookupVar</code> class method are
+  both guarded <code>{$IF CompilerVersion &gt;= 37.0}</code>.
+</div>

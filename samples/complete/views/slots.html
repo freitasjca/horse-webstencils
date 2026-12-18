@@ -1,0 +1,36 @@
+@layoutpage layout
+
+@ExtraHeader {
+  <meta name="page-specific" content="slots-demo">
+  <style>.slot-highlight { background: #e8f4ff; padding: 0.5rem; border-radius: 4px; }</style>
+}
+
+<h2>@ExtraHeader + @AddPage composition</h2>
+
+<p>This page uses two layout-composition directives:</p>
+
+<ul>
+  <li><code>@ExtraHeader { ... }</code> — the block inside is injected at
+    the layout's <code>@RenderHeader</code> slot. View the page source: the
+    <code>&lt;head&gt;</code> now contains a <code>&lt;meta name="page-specific"&gt;</code>
+    tag and an extra <code>&lt;style&gt;</code> that only this page sees.</li>
+  <li><code>@AddPage slot_fragment</code> — loads a separate HTML file
+    (<code>views/slot_fragment.html</code>) through the engine's
+    <code>RootDirectory</code> and splices its content at
+    <code>@RenderPages</code> in the layout. Appears below after the body.</li>
+</ul>
+
+<p class="slot-highlight">The <code>.slot-highlight</code> style above comes
+from the <code>@ExtraHeader</code> block — proves the injection
+reached the layout's <code>&lt;head&gt;</code>.</p>
+
+@AddPage slot_fragment
+
+<div class="explainer">
+  <strong>Fragment filename rule:</strong> <code>@AddPage</code> argument
+  must match <code>[a-zA-Z0-9_]+</code> — hyphens stop the tokenizer at the
+  first <code>-</code>. Use underscores (<code>slot_fragment</code>, not
+  <code>slot-fragment</code>). Fragment file resolution goes through the
+  engine's <code>RootDirectory</code>, bypassing the processor's
+  <code>OnFile</code> handler.
+</div>
