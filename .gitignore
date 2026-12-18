@@ -101,3 +101,16 @@ boss-lock.json
 # horse-webstencils gate run artefacts (tests/run-http-gate.sh)
 tests/.gate-*
 tests/last-*-probe.html
+
+# IDE-generated artefacts under samples/ — regeneratable, user-specific, not release content
+samples/**/*.dproj
+samples/**/*.dproj.local
+samples/**/*.identcache
+samples/**/*.res
+samples/**/*.rsm
+samples/**/*.dcu
+samples/**/Win32/
+samples/**/Win64/
+samples/**/Linux64/
+samples/**/__history/
+samples/**/__recovery/
