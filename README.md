@@ -325,22 +325,28 @@ v0.2.2 (BeforeRender, AddLookupVar, AddWhitelistClass) are documented in
 
 ### Type resolution
 
-- **Built-in `OnValue` with rich type dispatch** — DMVCF's `GetTValueVarAsString`
-  (`MVCFramework.View.Renderers.WebStencils`) shows the full type-switch needed:
-  `TField.AsString` for dataset columns; `TJsonBaseObject.ToJSON` for JSON objects/arrays;
-  11 `Nullable<T>` variants (`NullableInt32`, `NullableString`, `NullableTDateTime`…)
-  each guarded with `.HasValue`; `TDate`/`TDateTime` formatted with `DateToISO8601`;
-  `tkFloat` distinguished from `TDate`/`TDateTime` by `TypeInfo.Name`; raises
-  `EWebStencilsException` for unsupported record kinds (never silently empty string).
-  horse-webstencils installs **no `OnValue`** today. The clean-room boundary: implement
-  from the `OnValue` signature + Delphi RTTI docs — do not copy DMVCF source text.
-  See also `delphi-webstencils` §14.
+- **Built-in `OnValue` with rich type dispatch** — WebStencils' native
+  `TValue.ToString(FormatSettings)` handles primitives, strings, `TDate` /
+  `TDateTime` and `tkEnumeration` cleanly, but emits
+  `(ClassName @ hex)` for arbitrary objects and the record type name for
+  records. A richer dispatcher would recognise `TField.AsString` for
+  dataset columns, `TJsonBaseObject.ToJSON` for JSON documents,
+  `Nullable<T>` variants (each guarded with `.HasValue`), ISO8601 date
+  formatting, and raise `EWebStencilsException` on unsupported kinds
+  rather than emitting a confusing default. **Known architectural blocker**:
+  WebStencils' native resolver bypasses `OnValue` for every name registered
+  via `AddVar`, so this cannot ship without a parallel registration path
+  that forces the OnValue route. See the delphi-webstencils skill §14 and
+  the `feedback-webstencils-native-resolution-bypasses-onvalue` memory for
+  the full analysis.
 
-- **`ValueOf` helper** — DMVCF registers `ValueOf(nullable)` via
-  `TBindingMethodsFactory.RegisterMethod`, which calls `GetTValueVarAsString` to unwrap
-  any Nullable to its string value. Complements `defined`: `@if(Defined(x)) { @(ValueOf(x)) }`.
-  horse-webstencils has no equivalent; add after `OnValue` is implemented since it
-  delegates to the same type-switch.
+- **`ValueOf` helper** — a template-callable wrapper that unwraps a
+  `Nullable<T>` (or similar sentinel-bearing record) to its underlying
+  string value, registered via `TBindingMethodsFactory.RegisterMethod` the
+  same way the existing five helpers in `Horse.WebStencils.Helpers` are.
+  Complements `defined`: `@if(defined(x)) { @(ValueOf(x)) }`. Depends on
+  the rich-OnValue item above since it would delegate to the same
+  type-switch.
 
 ### Delphi 13 whitelist — additional overloads
 
@@ -420,12 +426,14 @@ not capability additions.
 
 ### Routing
 
-- **`PathTemplate` for `@page.foo` URL-segment variables** — DMVCF sets
-  `lWebStencilsProcessor.PathTemplate := Config[ViewPath]`, enabling `@page.param`
-  template variables extracted from URL path segments via `PathTemplate` routing
-  (§3a of `delphi-webstencils` skill). horse-webstencils never sets `PathTemplate`.
-  Low priority: only useful for apps that route by URL segment in templates rather
-  than in Horse route params.
+- **`PathTemplate` for `@page.foo` URL-segment variables** —
+  `TWebStencilsProcessor.PathTemplate` (see §3a of the `delphi-webstencils`
+  skill) parses the request path against a shape like
+  `/users/{id}/posts/{slug}` and exposes `@page.id` / `@page.slug` inside
+  the template. horse-webstencils never sets `PathTemplate` because Horse
+  already routes by `:param` segments visible to the handler. Low priority
+  — only useful for apps that want URL-segment variables visible inside
+  template expressions in addition to the handler signature.
 
 ### Directives
 
@@ -436,12 +444,12 @@ not capability additions.
 
 ### Engine architecture (longer term)
 
-- **`IViewEngine` interface abstraction** — today `THorseWebStencilsView` is
-  tightly bound to `TWebStencilsProcessor`. An `IViewEngine` interface (modelled on
-  Dext's `Dext.Web.View.IViewEngine`) would allow swapping in horse-webstencils' own
-  Razor-style engine or any other without changing route handler code. Source:
-  `Dext.Web.View` `IViewEngine.Render(AContext, AViewName, AViewData): string`.
-  Deferred — adds abstraction cost only justified when a second engine is needed.
+- **`IViewEngine` interface abstraction** — today `THorseWebStencilsView`
+  is tightly bound to `TWebStencilsProcessor`. An `IViewEngine` interface
+  with a `Render(AContext, AViewName, AViewData): string` method would
+  allow swapping in a different engine (Razor-style, Mustache, raw JSON
+  response) without changing route handler code. Deferred — adds
+  abstraction cost only justified when a second engine is actually needed.
 
 ## License
 
