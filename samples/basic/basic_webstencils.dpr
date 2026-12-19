@@ -13,6 +13,10 @@ uses
   Horse.WebStencils.Helpers;
 
 type
+  // {$M+} explicit so the compiler does not warn W1055 "PUBLISHED caused
+  // RTTI ($M+) to be added" on every view-model class.  Scoped via {$M-}
+  // below the last published-section class.
+  {$M+}
   TPerson = class
   private
     FName:  string;
@@ -82,6 +86,7 @@ type
     property Blocked: string read FBlocked write FBlocked;
     property Visible: string read FVisible write FVisible;
   end;
+  {$M-}
 
 
 var

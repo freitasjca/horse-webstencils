@@ -39,7 +39,12 @@ type
   // View-model types — all published so WebStencils' native RTTI walker can
   // resolve @obj.prop against them.  TPerson is used in multiple demos
   // (primitives, collections, before-render).
+  //
+  // {$M+} is explicit so the compiler does not warn W1055 "PUBLISHED caused
+  // RTTI ($M+) to be added" on every view-model class.  Scoped to this block
+  // via {$M-} below so other classes (if any) are unaffected.
   // ──────────────────────────────────────────────────────────────────────────
+  {$M+}
   TPerson = class
   private
     FName:  string;
@@ -129,6 +134,7 @@ type
     property Compiler:     string read FCompiler     write FCompiler;
     property PlatformName: string read FPlatformName write FPlatformName;
   end;
+  {$M-}
 
 { TPersonList }
 

@@ -5,8 +5,8 @@
 <code>Render</code> based on query params. Try each combination:</p>
 
 <ul>
-  <li><a href="/auth?logged=0">?logged=0</a> — not logged in → @LoginRequired raises → Horse 500</li>
-  <li><a href="/auth?logged=1&role=user">?logged=1&amp;role=user</a> — logged in but wrong role → @LoginRequired(admin) raises → 500</li>
+  <li><a href="/auth?logged=0">?logged=0</a> — not logged in → 401 Unauthorized, renders <code>unauthorized.html</code></li>
+  <li><a href="/auth?logged=1&role=user">?logged=1&amp;role=user</a> — logged in but wrong role → 401, renders <code>unauthorized.html</code></li>
   <li><a href="/auth?logged=1&role=admin">?logged=1&amp;role=admin</a> — logged in with correct role → 200, guarded content shown</li>
 </ul>
 
@@ -19,8 +19,11 @@
 <div class="explainer">
   <strong>Guarded content</strong> — admin-only block, rendered when the
   role check passes. If the route fired <code>@LoginRequired(admin)</code>
-  against a user without that role, <code>Content()</code> would have
-  raised <code>EWebStencilsLoginRequired</code> (Delphi 12.2) or
-  <code>EWebNotAuthorized</code> (Delphi 13+). The horse-webstencils
-  wrapper re-raises; Horse's unhandled-exception path produces the 500.
+  against a user without that role, <code>Content()</code> raised
+  <code>EWebStencilsLoginRequired</code> (Delphi 12.2) or
+  <code>EWebNotAuthenticated</code> (Delphi 13+); horse-webstencils caught
+  it, resolved <code>UnauthorizedViewName</code> (default
+  <code>unauthorized</code>), and rendered that file with HTTP 401. If the
+  template is missing, Horse's default renderer ships a JSON 401 body
+  instead — handy for API callers.
 </div>

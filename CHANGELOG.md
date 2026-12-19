@@ -3,6 +3,64 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.4] - 2026-12-19
+
+### Fixed
+
+- **UTF-8 mojibake in rendered templates** — `Render` now sets
+  `Content-Type: text/html; charset=utf-8` instead of plain `text/html`.
+  Without the charset parameter Horse defaulted to `ISO-8859-1` (inherited
+  from Indy's response info), which silently dropped em-dashes, middots and
+  any non-Latin-1 UTF-8 characters from UTF-8 template files to `?`. Every
+  deployment serving non-ASCII content was shipping mojibake. One-line fix
+  in `Horse.WebStencils.pas`.
+- **`@LoginRequired` returned HTTP 500 instead of 401** — `Render` caught
+  `EWebStencilsLoginRequired` (Delphi 12.2) / `EWebNotAuthenticated`
+  (Delphi 13+) and re-raised the raw exception. Horse's default error
+  handler converted it to `500 Internal Application Error`. Now converted
+  to `EHorseException.Status(Unauthorized)` for a proper 401 response.
+
+### Added
+
+- **`THorseWebStencilsView.UnauthorizedViewName` class property** — name of
+  the template rendered when `@LoginRequired` triggers. Default:
+  `'unauthorized'`. If the file exists (resolved against `ViewPath` +
+  `DefaultExtension`), `Render` emits HTTP 401 with that HTML body. If the
+  file is missing or itself fails to render, `Render` falls through to the
+  standard `EHorseException` path (JSON `Authentication required` body —
+  API-friendly default). Consumers choose per-app: drop an
+  `unauthorized.html` for a browser-friendly sign-in page, leave it off for
+  a JSON API.
+- **`unauthorized.html` sample view** in the `complete` demo. Standalone
+  (no `@layoutpage`), self-contained styles, links back to the two
+  signed-in variants. Literal `@LoginRequired` text in prose uses the HTML
+  entity `&#64;` so WebStencils treats it as literal, not as a directive —
+  a non-obvious trap when authoring a template that documents directives
+  by name.
+
+### Changed
+
+- **Sample `.dpr` view-model types opt in to `{$M+}` explicitly** so the
+  compiler stops warning `W1055 PUBLISHED caused RTTI ($M+) to be added to
+  type 'TPerson'` once per class. Scoped with `{$M-}` after the last
+  view-model so unrelated utility classes aren't affected.
+- **`views/auth.html` explainer refreshed** — the old text described
+  `@LoginRequired` as producing a `500`. With the 401 fix in place the
+  prose now describes the 401 + `UnauthorizedViewName` fallback path.
+
+### Verified
+
+- **Delphi 13 Florence, 64-bit Linux cross-compile via PAServer 37.0**,
+  2026-12-19 — `complete_webstencils` deployed to Ubuntu 22.04. Three
+  curl probes in `/auth`:
+  - `?logged=0` → `HTTP/1.1 401 Unauthorized`, `Content-Type: text/html;
+    charset=utf-8`, body contains `<h1>Sign in required</h1>`.
+  - `?logged=1&role=user` → `HTTP/1.1 401 Unauthorized` (wrong role for
+    `@LoginRequired(admin)`), same HTML body.
+  - `?logged=1&role=admin` → `HTTP/1.1 200 OK`, auth content renders.
+- **UTF-8 bytes confirmed on the wire** — `WebStencils — Complete`
+  layout title renders with em-dash bytes `e2 80 94`, not stripped to `?`.
+
 ## [0.2.3] - 2026-12-18
 
 ### Added

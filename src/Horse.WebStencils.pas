@@ -99,15 +99,18 @@ type
 
   THorseWebStencilsView = class
   private
-    class var FViewPath:            string;
-    class var FDefaultExtension:    string;
-    class var FOnProcessorConfigure: THorseWebStencilsConfigureProc;
-    class var FInstance:            THorseWebStencilsView;
-    class var FEngine:              TWebStencilsEngine;
+    class var FViewPath:               string;
+    class var FDefaultExtension:       string;
+    class var FOnProcessorConfigure:   THorseWebStencilsConfigureProc;
+    class var FUnauthorizedViewName:   string;
+    class var FInstance:               THorseWebStencilsView;
+    class var FEngine:                 TWebStencilsEngine;
     class procedure SetViewPath(const AValue: string); static;
     class procedure SetDefaultExtension(const AValue: string); static;
     class function  ResolveViewFile(const AViewName: string): string;
     class function  IsPathContained(const ABaseAbs, ACandidateAbs: string): Boolean;
+    class function  TryRenderUnauthorizedView(const AResponse: THorseResponse;
+      const ARequest: THorseRequest): Boolean;
     procedure DoOnFile(Sender: TObject; const AFilename: string;
       var AText: string; var AHandled: Boolean);
   public
@@ -125,6 +128,15 @@ type
     class property OnProcessorConfigure: THorseWebStencilsConfigureProc
       read  FOnProcessorConfigure
       write FOnProcessorConfigure;
+
+    // Template name rendered when @LoginRequired triggers.  Default: 'unauthorized'.
+    // If the file exists (resolved against ViewPath + DefaultExtension), Render
+    // emits HTTP 401 with that HTML body.  If the file is missing or itself
+    // fails to render, Render falls through to the standard EHorseException
+    // path (JSON "Authentication required" body — API-friendly default).
+    class property UnauthorizedViewName: string
+      read  FUnauthorizedViewName
+      write FUnauthorizedViewName;
 
     // Register a lazy-constructed variable on the given processor.  Call
     // from inside an ABeforeRender closure (each per-request processor
@@ -358,9 +370,10 @@ end;
 
 class constructor THorseWebStencilsView.Create;
 begin
-  FViewPath         := 'views';
-  FDefaultExtension := 'html';
-  FInstance         := THorseWebStencilsView.Create;
+  FViewPath             := 'views';
+  FDefaultExtension     := 'html';
+  FUnauthorizedViewName := 'unauthorized';
+  FInstance             := THorseWebStencilsView.Create;
   FEngine           := TWebStencilsEngine.Create(nil);
   FEngine.RootDirectory  := FViewPath;
   FEngine.DefaultFileExt := FDefaultExtension;
@@ -510,10 +523,14 @@ begin
     except
       {$IF CompilerVersion >= 37.0}
       on E: EWebSecurity do   // Delphi 13+: EWebNotAuthenticated or EWebNotAuthorized
-        raise;
+        raise EHorseException.New
+          .Status(THTTPStatus.Unauthorized)
+          .Error(Format('Authentication required for view "%s"', [AViewName]));
       {$ELSE}
       on E: EWebStencilsLoginRequired do
-        raise;
+        raise EHorseException.New
+          .Status(THTTPStatus.Unauthorized)
+          .Error(Format('Authentication required for view "%s"', [AViewName]));
       {$IFEND}
       on E: EWebStencilsException do
         raise EHorseException.New
@@ -597,9 +614,59 @@ class procedure THorseWebStencilsView.Render(
   const AUserRoles:    string;
   const ABeforeRender: THorseWebStencilsConfigureProc);
 begin
-  AResponse.ContentType('text/html').Send(
-    Content(AViewName, AViewData, ARequest, AUserLoggedIn, AUserRoles,
-            ABeforeRender));
+  // charset=utf-8 is explicit so the transport encodes the UTF-16 body as
+  // UTF-8 bytes AND declares them on the wire.  Without charset, Horse
+  // defaults to ISO-8859-1 (an Indy inheritance) which silently drops any
+  // character outside Latin-1 to '?' — em-dashes, middots, accented Unicode
+  // in template files all mojibake.  Templates are UTF-8 on disk by project
+  // convention (delphi-encoding §1), so matching here closes the loop.
+  try
+    AResponse.ContentType('text/html; charset=utf-8').Send(
+      Content(AViewName, AViewData, ARequest, AUserLoggedIn, AUserRoles,
+              ABeforeRender));
+  except
+    on E: EHorseException do
+    begin
+      // Only intercept the 401 case — all other EHorseExceptions (500 from
+      // template errors, other Horse-raised statuses) propagate unchanged.
+      if E.Status <> THTTPStatus.Unauthorized then
+        raise;
+      if not TryRenderUnauthorizedView(AResponse, ARequest) then
+        raise;   // template missing/failed → Horse renders the original 401 JSON
+    end;
+  end;
+end;
+
+class function THorseWebStencilsView.TryRenderUnauthorizedView(
+  const AResponse: THorseResponse;
+  const ARequest:  THorseRequest): Boolean;
+var
+  LBody: string;
+begin
+  // The unauthorized template renders with AUserLoggedIn=True so any
+  // @LoginRequired INSIDE the template passes (prevents recursion).  It
+  // should NOT use @layoutpage against a layout that gates content — on
+  // Delphi 13+ the inner processor forked by @renderbody doesn't inherit
+  // our True reliably, and @LoginRequired in the layout path re-raises.
+  // The convention is: the unauthorized template is self-contained, no
+  // @layoutpage.  See `views/unauthorized.html` in the complete sample.
+  Result := False;
+  if FUnauthorizedViewName = '' then
+    Exit;
+  if not FileExists(ResolveViewFile(FUnauthorizedViewName)) then
+    Exit;
+  try
+    LBody := Content(FUnauthorizedViewName, nil, ARequest, True, '', nil);
+  except
+    // If the unauthorized template itself fails to render, fall through to
+    // the caller's raise — do NOT mask the auth failure with a
+    // template-rendering exception, that's a worse diagnostic.
+    Exit(False);
+  end;
+  AResponse.Status(THTTPStatus.Unauthorized)
+           .ContentType('text/html; charset=utf-8')
+           .Send(LBody);
+  Result := True;
 end;
 
 end.

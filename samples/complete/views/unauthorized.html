@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign in required &mdash; horse-webstencils</title>
+  <style>
+    :root { --fg: #222; --muted: #666; --accent: #0366d6; --bg-alt: #f6f8fa; --border: #e1e4e8; }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+           max-width: 640px; margin: 0 auto; padding: 4rem 1rem;
+           color: var(--fg); line-height: 1.5; }
+    h1 { margin: 0 0 0.5rem 0; font-size: 1.5rem; }
+    p  { color: var(--muted); }
+    a  { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code { font-family: 'SF Mono', Menlo, Consolas, monospace;
+           background: var(--bg-alt); padding: 0.125em 0.375em; border-radius: 3px; }
+    .signins { margin: 2rem 0; padding: 1rem; background: var(--bg-alt);
+               border-radius: 6px; border: 1px solid var(--border); }
+    .signins li { margin: 0.5rem 0; }
+    .explainer { background: #fffbdd; border-left: 3px solid #ffd33d;
+                 padding: 0.75rem 1rem; margin: 2rem 0; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <h1>Sign in required</h1>
+  <p>This page is behind the <code>&#64;LoginRequired</code> directive. Pick a demo sign-in to continue:</p>
+
+  <ul class="signins">
+    <li><a href="/auth?logged=1&role=user">Sign in as a regular user</a>
+      &mdash; passes <code>&#64;LoginRequired</code> but not the admin role gate</li>
+    <li><a href="/auth?logged=1&role=admin">Sign in as admin</a>
+      &mdash; passes both gates, reveals the admin-only block</li>
+  </ul>
+
+  <p><a href="/">&larr; Back to the sample index</a></p>
+
+  <div class="explainer">
+    <strong>What just happened</strong> &mdash; horse-webstencils caught the
+    WebStencils login-required exception and rendered
+    <code>UnauthorizedViewName</code> (default <code>unauthorized</code>)
+    with HTTP 401. This file is intentionally standalone &mdash; no
+    <code>&#64;layoutpage</code> &mdash; so the signed-out view can't leak
+    links from the authenticated layout and doesn't depend on the outer
+    processor's state. All WebStencils tokens in this prose are escaped
+    with <code>&amp;#64;</code> so the engine treats them as literal text,
+    not directives.
+  </div>
+</body>
+</html>
