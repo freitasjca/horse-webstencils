@@ -3,6 +3,37 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.5] - 2026-12-30
+
+### Added
+
+- **`samples/webstencils-demo/`** — full-featured Horse application that
+  replicates the
+  [WebBrokerProject](https://github.com/Embarcadero/WebStencilsDemos/tree/main/WebBrokerProject)
+  from Embarcadero's official WebStencilsDemos repository, using Horse as
+  the transport and horse-webstencils for template rendering.
+  - **Tasks** — in-memory CRUD with pending/done status toggle (⚪ / ✅);
+    seven seed tasks; reset-to-defaults
+  - **Customers** — paginated FireDAC + SQLite grid (add, edit, delete);
+    20 seed rows auto-inserted on first run; `/bigtable` renders 1 000 rows
+    as a performance smoke test
+  - **Cookie auth** — login/logout with flash messages; demo credentials
+    `admin/admin` and `user/user`; auth routes under `/auth/` prefix
+  - **Docker PAServer stack** — `.devcontainer/` with `Dockerfile` (based on
+    `radstudio/paserver:florence`) + nginx reverse proxy; `libsqlite3-dev`
+    added so FireDAC SQLite resolves `libsqlite3.so` on Linux (the runtime
+    package `libsqlite3-0` only ships the versioned `.so.0` and causes a
+    SIGSEGV at address `0x4` without the `-dev` symlink)
+  - **README** with full route table, env var reference, PAServer tarball
+    copy step, IDE connection-profile setup, and the `/auth/login` route note
+
+### Fixed
+
+- **Task toggle icon** — `TTaskItem.CheckIcon` previously returned the
+  HTML entity strings `&#9898;` / `&#9989;`, which WebStencils HTML-escapes
+  to literal text. Changed to the actual Unicode characters `#$26AA` (⚪)
+  and `#$2705` (✅).
+
 ## [0.2.4] - 2026-12-19
 
 ### Fixed
