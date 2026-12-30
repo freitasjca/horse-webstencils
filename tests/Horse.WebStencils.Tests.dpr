@@ -33,6 +33,7 @@ program Horse.WebStencils.Tests;
 
 uses
   System.SysUtils,
+  System.IOUtils,
   DUnitX.TestFramework,
   DUnitX.Loggers.Console,
   DUnitX.Loggers.Xml.NUnit,

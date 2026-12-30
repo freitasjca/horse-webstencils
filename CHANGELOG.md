@@ -8,12 +8,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - **`tests/Horse.WebStencils.TestCase.pas`** — 13-case DUnitX in-process
-  test fixture covering: class property read-back (`ViewPath`,
-  `DefaultExtension`); `Content` RTTI binding and Unicode pass-through;
+  test fixture. **VALIDATED 2026-12-30: 13/13 PASS on Delphi 12.2 Win32.**
+  Covers: class property read-back (`ViewPath`, `DefaultExtension`);
+  `Content` RTTI binding and Unicode pass-through (`{$M+}` trap documented);
   file-not-found and path-traversal refusal (both raise `EHorseException`);
   `@LoginRequired` / role guard raising and passing; `OnProcessorConfigure`
-  called once per request; `AddInitVar` lazy initializer fires exactly once.
-  No HTTP server required. Build instructions in the file header.
+  called exactly once per `Content` call; `AddInitVar` lazy initializer
+  fires exactly once. No HTTP server required.
 
 ## [0.2.5] - 2026-12-30
 
