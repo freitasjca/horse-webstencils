@@ -1,0 +1,15 @@
+<div class="card" style="display:flex; align-items:center; gap:0.75rem; padding:0.75rem 1rem;">
+  <form method="POST" action="/tasks/toggle?id=@item.Id" style="margin:0;">
+    <button type="submit" title="Toggle completed"
+            style="background:none; border:none; cursor:pointer; padding:0; font-size:1.1rem;">
+      @item.CheckIcon
+    </button>
+  </form>
+  <span style="flex:1; @item.TaskStyle">@item.Description</span>
+  <span class="badge badge-@item.CompletedStr">@item.CompletedStr</span>
+  <a href="/tasks/edit?id=@item.Id" class="btn btn-secondary btn-sm">Edit</a>
+  <form method="POST" action="/tasks/delete?id=@item.Id" style="margin:0;"
+        onsubmit="return confirm('Delete this task?')">
+    <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+  </form>
+</div>

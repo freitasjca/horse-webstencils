@@ -1,0 +1,32 @@
+@layoutpage layout
+<div style="display:flex; align-items:baseline; gap:1rem; margin-bottom:1.25rem;">
+  <h1 style="margin:0;">Tasks</h1>
+  <span style="color:var(--muted); font-size:0.875rem;">
+    @tasks.Count total &middot; @tasks.CompletedCount done
+  </span>
+</div>
+
+<div class="card" style="margin-bottom:1rem;">
+  <form method="POST" action="/tasks/add" style="display:flex; gap:0.5rem;">
+    <input type="text" name="description" placeholder="New task description&hellip;" required
+           style="flex:1;">
+    <button type="submit" class="btn btn-primary">Add task</button>
+  </form>
+</div>
+
+@if tasks.IsEmpty {
+  <p style="color:var(--muted); text-align:center; padding:2rem;">
+    No tasks yet. Add one above!
+  </p>
+} @else {
+  <div style="display:flex; flex-direction:column; gap:0.5rem;">
+    @ForEach(var item in tasks.Items) {
+      @import tasks/_card {item = item}
+    }
+  </div>
+  <form method="POST" action="/tasks/reset"
+        style="margin-top:1.5rem; text-align:right;"
+        onsubmit="return confirm('Reset all tasks to defaults?')">
+    <button type="submit" class="btn btn-secondary btn-sm">Reset to defaults</button>
+  </form>
+}

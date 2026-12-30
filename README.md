@@ -267,6 +267,28 @@ The template-level guard is a presentation convenience — enforce authorization
 
 Open `basic_webstencils.dpr` in Delphi, build, and run. Templates are served from the `views/` folder beside the executable.
 
+### Full-featured demo — replicates Embarcadero's WebStencilsDemos
+
+`samples/webstencils-demo/` is a complete Horse application that replicates
+the [WebBrokerProject](https://github.com/Embarcadero/WebStencilsDemos/tree/main/WebBrokerProject)
+from Embarcadero's official
+[WebStencilsDemos](https://github.com/Embarcadero/WebStencilsDemos) repository,
+using Horse as the transport instead of TWebModule + Indy.
+
+Feature coverage:
+
+- **Tasks** — in-memory CRUD with pending/done toggle (`⚪` / `✅`)
+- **Customers** — paginated FireDAC + SQLite grid with add/edit/delete and a
+  1 000-row stress table at `/bigtable`
+- **Cookie auth** — login/logout with flash messages; demo credentials
+  `admin/admin` and `user/user`
+
+> **Route note:** the login page is at `/auth/login`, not `/login`.
+
+Runs on Windows (open `webstencils_demo.dproj`) and on Linux via Docker
+PAServer (see `samples/webstencils-demo/README.md` for the full setup guide,
+including the `libsqlite3-dev` requirement for FireDAC SQLite on Linux).
+
 ## Live HTTP gate
 
 `tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with thirteen probes:

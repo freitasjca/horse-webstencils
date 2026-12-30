@@ -1,0 +1,45 @@
+name: webstencils-demo
+services:
+  dev:
+    build: .
+    environment:
+      TZ: Europe/Lisbon
+      APP_SERVER_PORT: "9000"
+      # Resources path: horse-webstencils repo is bind-mounted below at the
+      # same path, so this resolves to the HTML templates inside the container.
+      APP_SERVER_RESOURCESPATH: /mnt/c/lang/Repo/horse-webstencils/samples/webstencils-demo/resources
+      # SQLite database in the persistent scratch volume.
+      APP_DATABASE_FILE: /root/PAServer/scratch-dir/webstencils_demo.sqlite3
+    tty: true
+    stdin_open: true
+    cap_add: [SYS_PTRACE]
+    security_opt: ["seccomp=unconfined"]
+    ports:
+      - "127.0.0.1:64211:64211"   # PAServer
+      - "127.0.0.1:9000:9000"     # Horse HTTP (direct access, bypass nginx)
+    volumes:
+      - ..:/workspace
+      - scratch:/root/PAServer/scratch-dir
+      - type: bind
+        source: /mnt/c/lang/Repo/horse
+        target: /mnt/c/lang/Repo/horse
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/c/lang/Repo/horse-webstencils
+        target: /mnt/c/lang/Repo/horse-webstencils
+        read_only: true
+        bind:
+          create_host_path: false
+
+  nginx:
+    image: nginx:stable
+    depends_on: [dev]
+    ports:
+      - "127.0.0.1:8090:80"
+    volumes:
+      - ../nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+
+volumes:
+  scratch:

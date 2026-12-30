@@ -1,0 +1,59 @@
+@layoutpage layout
+<div style="display:flex; align-items:baseline; gap:1rem; margin-bottom:1.25rem;">
+  <h1 style="margin:0;">Customers</h1>
+  <span style="color:var(--muted); font-size:0.875rem;">
+    @pagination.Total total &middot; page @pagination.Page of @pagination.PageCount
+  </span>
+  <span style="flex:1;"></span>
+  <a href="/customers/add" class="btn btn-primary btn-sm">+ Add customer</a>
+</div>
+
+<form method="GET" action="/customers" style="display:flex; gap:0.5rem; margin-bottom:1rem;">
+  <input type="text" name="q" placeholder="Search by name, email, company&hellip;" style="flex:1;">
+  <button type="submit" class="btn btn-secondary">Search</button>
+</form>
+
+@if customers.IsEmpty {
+  <p style="color:var(--muted); text-align:center; padding:2rem;">No customers found.</p>
+} @else {
+  <table>
+    <thead>
+      <tr>
+        <th>Name</th><th>Email</th><th>Phone</th><th>Company</th><th>City</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+      @ForEach(var c in customers.Items) {
+        <tr>
+          <td>@c.FullName</td>
+          <td>@c.Email</td>
+          <td>@c.Phone</td>
+          <td>@c.Company</td>
+          <td>@c.City</td>
+          <td style="white-space:nowrap;">
+            <a href="/customers/edit?id=@c.Id" class="btn btn-secondary btn-sm">Edit</a>
+            <form method="POST" action="/customers/delete?id=@c.Id" style="display:inline;"
+                  onsubmit="return confirm('Delete this customer?')">
+              <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+            </form>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+
+  <div class="pagination">
+    @if pagination.HasPrev {
+      <a href="/customers?page=@pagination.PrevPage">&laquo; Prev</a>
+    } @else {
+      <span>&laquo; Prev</span>
+    }
+    <span class="current">@pagination.Page</span>
+    <span>of @pagination.PageCount</span>
+    @if pagination.HasNext {
+      <a href="/customers?page=@pagination.NextPage">Next &raquo;</a>
+    } @else {
+      <span>Next &raquo;</span>
+    }
+  </div>
+}
