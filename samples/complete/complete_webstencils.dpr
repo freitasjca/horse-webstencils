@@ -20,6 +20,7 @@ program complete_webstencils;
 //   /before-render      ABeforeRender route-local AddVar
 //   /lazy               AddInitVar lazy construction
 //   /lookup             AddLookupVar (D13-only)
+//   /module             AddModule reflective [WebStencilsVar] registration (D12.2+)
 //   /whitelist          AddWhitelistClass (D13-only)
 //   /diag               environment self-identification (compiler, platform)
 // ============================================================================
@@ -109,6 +110,23 @@ type
   published
     property Route: string read FRoute write FRoute;
     property Tag:   string read FTag   write FTag;
+  end;
+
+  // Module class for /module route — illustrates [WebStencilsVar] + AddModule.
+  // Two published properties carry different attribute shapes:
+  //   Author  — [WebStencilsVar] with no args → template var name = member name
+  //   Summary — [WebStencilsVar('info')]      → template var name = 'info'
+  // WebStencilsOwned defaults to False on both, so the route handler retains
+  // ownership and frees them in its own try/finally.
+  TModuleDemo = class
+  private
+    FAuthor:  TPerson;
+    FSummary: TAppInfo;
+  published
+    [WebStencilsVar]
+    property Author: TPerson read FAuthor write FAuthor;
+    [WebStencilsVar('info')]
+    property Summary: TAppInfo read FSummary write FSummary;
   end;
 
   // Whitelist target.  Three published properties; the whitelist allows only
@@ -459,6 +477,41 @@ begin
         end;
       finally
         LT.Free;
+      end;
+    end);
+
+  // ── /module — AddModule reflective registration (D12.2+) ─────────────────
+  // Demonstrates [WebStencilsVar] attribute + AddModule: two published
+  // properties on TModuleDemo register both view-model objects in one call
+  // instead of two separate AddVar calls.
+  THorse.Get('/module',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LAuthor:  TPerson;
+      LSummary: TAppInfo;
+      LModule:  TModuleDemo;
+    begin
+      LAuthor        := TPerson.Create;
+      LAuthor.Name   := 'Ada Lovelace';
+      LAuthor.Email  := 'ada@example.com';
+      LAuthor.Age    := 36;
+      LAuthor.Active := True;
+      LSummary         := TAppInfo.Create;
+      LSummary.Name    := 'module-demo';
+      LSummary.Version := '1.0';
+      LModule         := TModuleDemo.Create;
+      LModule.Author  := LAuthor;
+      LModule.Summary := LSummary;
+      try
+        THorseWebStencilsView.Render(Res, 'module', nil, Req, False, '',
+          procedure(const AProcessor: TWebStencilsProcessor)
+          begin
+            THorseWebStencilsView.AddModule(AProcessor, LModule);
+          end);
+      finally
+        LAuthor.Free;
+        LSummary.Free;
+        LModule.Free;
       end;
     end);
 end;

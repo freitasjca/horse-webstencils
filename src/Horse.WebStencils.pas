@@ -173,6 +173,36 @@ type
       const AInitFunc:  THorseWebStencilsInitFunc;
       const AOwned:     Boolean = True); static;
 
+    // Register every public/published member of AModule that carries the
+    // [WebStencilsVar] attribute on the given processor.
+    //
+    // Three member shapes are supported:
+    //
+    //   Field / property (tkClass, public or published):
+    //     The object is read at call time and registered via AddVar.
+    //     Nil values are silently skipped by the native engine.
+    //     Ownership follows WebStencilsVar.WebStencilsOwned (default: False —
+    //     the caller keeps ownership).
+    //
+    //   Method (public, no params, returns tkClass):
+    //     Registered as a lazy AddInitFunc — the method is called the first
+    //     time the template references @Name.<anything>.
+    //     Ownership again follows WebStencilsVar.WebStencilsOwned.
+    //
+    // Module class requirements:
+    //   - Annotated members must be public or published.
+    //   - If using published, wrap the class in {$M+} ... {$M-} to suppress
+    //     W1055 (see delphi-pitfalls §24).  Public fields work without it.
+    //   - Members must be TObject descendants (tkClass kind).
+    //
+    // Example (inside ABeforeRender):
+    //   THorseWebStencilsView.AddModule(AProcessor, LPageData);
+    //
+    // Available on Delphi 12.2 Athens Update 2 and later.
+    class procedure AddModule(
+      const AProcessor: TWebStencilsProcessor;
+      AModule:          TObject); static;
+
     {$IF CompilerVersion >= 37.0}
     // Register class-level member whitelist for the given class.  All
     // TWebStencilsProcessor instances in the process share one IWhitelist
@@ -568,6 +598,15 @@ begin
       Result := AInitFunc();
     end,
     AOwned);
+end;
+
+class procedure THorseWebStencilsView.AddModule(
+  const AProcessor: TWebStencilsProcessor;
+  AModule:          TObject);
+begin
+  if AProcessor = nil then Exit;
+  if AModule = nil then Exit;
+  AProcessor.AddModule(AModule);
 end;
 
 {$IF CompilerVersion >= 37.0}

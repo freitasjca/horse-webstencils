@@ -1,0 +1,44 @@
+@layoutpage layout
+<h2>AddModule — reflective registration</h2>
+
+<p>This page registers two view-model objects with a single
+<code>AddModule(AProcessor, LModule)</code> call.
+<code>TModuleDemo</code> carries two published properties, each annotated
+with <code>[WebStencilsVar]</code>.  The engine reflects over the class,
+finds both attributes, and calls <code>AddVar</code> once per property —
+exactly what two separate <code>AddVar</code> calls would do.</p>
+
+<h3>Author (registered as <code>"Author"</code> — member name, no rename)</h3>
+<table>
+  <tbody>
+    <tr><th>Name</th>   <td>@Author.Name</td></tr>
+    <tr><th>Email</th>  <td>@Author.Email</td></tr>
+    <tr><th>Age</th>    <td>@Author.Age</td></tr>
+    <tr><th>Active</th> <td>@Author.Active</td></tr>
+  </tbody>
+</table>
+
+<h3>App Info (registered as <code>"info"</code> — renamed via <code>[WebStencilsVar('info')]</code>)</h3>
+<table>
+  <tbody>
+    <tr><th>Name</th>    <td>@info.Name</td></tr>
+    <tr><th>Version</th> <td>@info.Version</td></tr>
+  </tbody>
+</table>
+
+<div class="explainer">
+  <strong>How it works:</strong> <code>AddModule</code> walks the RTTI of
+  <code>TModuleDemo</code> at call time.  Each public or published field,
+  property, or zero-argument method carrying <code>[WebStencilsVar]</code>
+  is registered.  An optional name argument overrides the member name —
+  <code>[WebStencilsVar('info')]</code> makes the <code>Summary</code>
+  property reachable as <code>@info.Name</code> instead of
+  <code>@Summary.Name</code>.  Members without the attribute are ignored.
+</div>
+
+<div class="explainer">
+  <strong>Ownership:</strong> the default <code>WebStencilsOwned = False</code>
+  means the processor does NOT free the view models.  The route handler's
+  <code>try/finally</code> owns and frees all three objects: the module
+  wrapper and both referenced objects (Author and Summary).
+</div>

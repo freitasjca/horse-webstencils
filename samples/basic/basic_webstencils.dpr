@@ -73,6 +73,21 @@ type
     property Message: string read FMessage write FMessage;
   end;
 
+  // Module bundle for the AddModule probe.  Two published properties carry
+  // different [WebStencilsVar] attribute shapes:
+  //   Author — no name arg → template var = member name "Author"
+  //   Data   — [WebStencilsVar('stats')] → template var = "stats" (rename)
+  TModuleBundle = class
+  private
+    FAuthor: TPerson;
+    FData:   TStats;
+  published
+    [WebStencilsVar]
+    property Author: TPerson read FAuthor write FAuthor;
+    [WebStencilsVar('stats')]
+    property Data: TStats read FData write FData;
+  end;
+
   // Target class for the D13 Whitelist probe.  Three published properties,
   // of which the whitelist allows only Allowed + Visible.  Blocked must
   // render as an empty / filtered value because it is NOT in the allow-list.
@@ -378,6 +393,42 @@ begin
               Result := LGreeter;
             end, {Owned=}True);
         end);
+    end);
+
+  // Module-demo route — drives the AddModule probe.  TModuleBundle groups
+  // two view-model objects, each property annotated with [WebStencilsVar].
+  // One uses the member name ("Author"); the other uses a renamed var
+  // ([WebStencilsVar('stats')]).  The gate checks both rendered values to
+  // confirm that member-name and renamed-var registration both work.
+  THorse.Get('/module-demo',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LAuthor: TPerson;
+      LData:   TStats;
+      LBundle: TModuleBundle;
+    begin
+      LAuthor        := TPerson.Create;
+      LAuthor.Name   := 'MODULE_PERSON_a9f3';
+      LAuthor.Email  := 'module@example.com';
+      LAuthor.Age    := 42;
+      LData          := TStats.Create;
+      LData.Count    := 7;
+      LData.Active   := True;
+      LBundle        := TModuleBundle.Create;
+      LBundle.Author := LAuthor;
+      LBundle.Data   := LData;
+      try
+        THorseWebStencilsView.Render(
+          Res, 'module-demo', nil, Req, False, '',
+          procedure(const AProcessor: TWebStencilsProcessor)
+          begin
+            THorseWebStencilsView.AddModule(AProcessor, LBundle);
+          end);
+      finally
+        LAuthor.Free;
+        LData.Free;
+        LBundle.Free;
+      end;
     end);
 
   // Helpers-demo route — drives the custom helper probes (upper, lower,

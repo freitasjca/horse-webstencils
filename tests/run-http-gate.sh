@@ -748,6 +748,32 @@ POST_STRESS_CODE=$(curl.exe -sS -o NUL -w '%{http_code}' "$BASE/about" | tr -d '
 
 echo "PASS probe 19: $STRESS_N/$STRESS_N concurrent requests — all HTTP 200 AND correct per-request output (no cross-request engine contamination)"
 
+# --- Probe 20: AddModule reflective [WebStencilsVar] registration -------------
+# GET /module-demo exercises THorseWebStencilsView.AddModule.
+# TModuleBundle has two published properties:
+#   Author — [WebStencilsVar] with no name arg → registered as "Author"
+#   Data   — [WebStencilsVar('stats')]          → registered as "stats" (rename)
+# The template renders @Author.Name and stats-count-@stats.Count.
+#
+# Asserts (both D12.2 and D13):
+#   * HTTP 200
+#   * body contains 'MODULE_PERSON_a9f3' — Author.Name via member-name registration
+#   * body contains 'stats-count-7'      — stats.Count via renamed-var registration
+# A failure on the second assert but not the first would indicate the rename
+# path of AddModule is broken.  A failure on both indicates AddModule itself
+# did not register any vars (or the route raised an exception).
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\module-demo.html" -w '%{http_code}' "$BASE/module-demo" | tr -d '\r')
+KEEP20="$HERE/last-module-demo-probe.html"
+cp "$OUT_WSL/module-demo.html" "$KEEP20" 2>/dev/null || true
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 20 — GET /module-demo returned HTTP $HTTP_CODE (expected 200). If 404 the route is not registered; if 500 AddModule raised (check TModuleBundle visibility or [WebStencilsVar] attribute RTTI). Body saved to $KEEP20."
+BODY=$(cat "$OUT_WSL/module-demo.html")
+echo "$BODY" | grep -q 'MODULE_PERSON_a9f3' \
+  || fail "probe 20 — /module-demo missing 'MODULE_PERSON_a9f3'; @Author.Name not rendered. AddModule did not register the Author property (member-name registration broken, or [WebStencilsVar] attribute not found in RTTI). Body saved to $KEEP20."
+echo "$BODY" | grep -q 'stats-count-7' \
+  || fail "probe 20 — /module-demo missing 'stats-count-7'; @stats.Count not rendered. The [WebStencilsVar('stats')] rename registration is broken (Data property not registered as 'stats', or stats.Count RTTI not resolving). Body saved to $KEEP20."
+echo "PASS probe 20: /module-demo AddModule registered @Author.Name (member name) and @stats.Count (renamed var) — both shapes resolved"
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
@@ -771,5 +797,6 @@ echo "  probe 16 AddLookupVar (D13-only)             : ${PROBE16_VERDICT}"
 echo "  probe 17 AddWhitelistClass (D13-only)        : ${PROBE17_VERDICT}"
 echo "  probe 18 AddInitVar lazy registration        : PASS"
 echo "  probe 19 concurrent output-integrity ($STRESS_N reqs, P=$STRESS_P): PASS"
+echo "  probe 20 AddModule [WebStencilsVar] registration             : PASS"
 echo "PASS"
 exit 0
