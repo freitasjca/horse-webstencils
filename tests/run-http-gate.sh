@@ -271,26 +271,29 @@ KEEP="$HERE/last-xss-probe.html"
 cp "$OUT_WSL/xss.html" "$KEEP" 2>/dev/null && echo "                 Body saved to $KEEP" || true
 
 # --- Probe 4: @LoginRequired raises when UserLoggedIn=False ------------------
-# /admin?logged=0 → EWebStencilsLoginRequired re-raised by horse-webstencils
-# → unhandled → Horse's default 500.
+# /admin?logged=0 → @LoginRequired fires → horse-webstencils wraps the auth
+# exception as EHorseException(Status=Unauthorized) → Render() catches it →
+# TryRenderUnauthorizedView (401 HTML if the template exists, else 401 JSON).
+# Either way the HTTP status is 401, not 500. (Was 500 before v0.2.4 when
+# the exception propagated unhandled; updated after first D13 run on new exe.)
 HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\admin-nologin.html" -w '%{http_code}' "$BASE/admin?logged=0" | tr -d '\r')
-[[ "$HTTP_CODE" == "500" ]] \
-  || fail "probe 4 — GET /admin?logged=0 returned HTTP $HTTP_CODE (expected 500 from @LoginRequired raising EWebStencilsLoginRequired)"
+[[ "$HTTP_CODE" == "401" ]] \
+  || fail "probe 4 — GET /admin?logged=0 returned HTTP $HTTP_CODE (expected 401 — horse-webstencils wraps @LoginRequired as EHorseException.Status=Unauthorized; Render catches it and returns 401)"
 # The body must NOT contain the guarded content — the raise must happen before
 # the body's @LoginRequired line finishes rendering.
 if grep -q 'data-marker="admin-content"' "$OUT_WSL/admin-nologin.html"; then
   fail "probe 4 — /admin?logged=0 leaked admin-marker content past @LoginRequired; the directive did not raise"
 fi
-echo "PASS probe 4: /admin?logged=0 raises → 500 and the guarded content stays hidden"
+echo "PASS probe 4: /admin?logged=0 raises → 401 and the guarded content stays hidden"
 
 # --- Probe 5: @LoginRequired(role) rejects when role mismatches --------------
 HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\admin-wrongrole.html" -w '%{http_code}' "$BASE/admin?logged=1&role=user" | tr -d '\r')
-[[ "$HTTP_CODE" == "500" ]] \
-  || fail "probe 5 — GET /admin?logged=1&role=user returned HTTP $HTTP_CODE (expected 500 — logged in but wrong role should still raise EWebStencilsLoginRequired)"
+[[ "$HTTP_CODE" == "401" ]] \
+  || fail "probe 5 — GET /admin?logged=1&role=user returned HTTP $HTTP_CODE (expected 401 — logged in but wrong role, horse-webstencils returns Unauthorized)"
 if grep -q 'data-marker="admin-content"' "$OUT_WSL/admin-wrongrole.html"; then
   fail "probe 5 — wrong-role request leaked admin-marker content; role check not firing"
 fi
-echo "PASS probe 5: /admin?logged=1&role=user raises → 500 and guarded content stays hidden"
+echo "PASS probe 5: /admin?logged=1&role=user raises → 401 and guarded content stays hidden"
 
 # --- Probe 6: @LoginRequired(role) passes with the correct role --------------
 HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\admin-ok.html" -w '%{http_code}' "$BASE/admin?logged=1&role=admin" | tr -d '\r')
@@ -668,6 +671,83 @@ echo "$BODY" | grep -q 'Hello, Delphi!' \
   || fail "probe 18 — /lazy-init missing 'Hello, Delphi!'; AddInitVar didn't construct the greeter or query capture didn't reach the closure. Body saved to $KEEP18."
 echo "PASS probe 18: /lazy-init AddInitVar fired on first @greeter.Message read; closure captured query param reached template"
 
+# --- Probe 19: concurrent output-integrity stress ----------------------------
+# 500 parallel requests across 50 workers; each request hits a unique person
+# URL whose response must contain that person's unique email (name@example.com).
+# Verifies:
+#   (a) all 500 responses are HTTP 200                 — no crash under load
+#   (b) each response body contains the CORRECT email  — no cross-request output mixing
+# A shared mutable TWebStencilsEngine would let concurrent processors corrupt
+# each other's FreeNotification list (AV) or accumulate each other's render
+# state (@RenderPages page list), producing wrong output or a crash.
+# Per-request engine (the design after the v0.2.7 fix) eliminates this race.
+STRESS_N=500
+STRESS_P=50
+STRESS_FAIL=0
+STRESS_BODY_DIR="$OUT_WSL/stress"
+mkdir -p "$STRESS_BODY_DIR"
+
+echo "probe 19: concurrent output-integrity stress ($STRESS_N reqs, P=$STRESS_P)..."
+
+# Step 1: fire all requests, write each body to a numbered file.
+# xargs -P fires up to STRESS_P concurrent subshells, each of which calls curl.exe
+# and writes both the HTTP code and the body file.  We use the Windows-side OUT_WIN
+# path for body files so curl.exe (Windows binary) can write them.
+STRESS_BODY_WIN=$(wslpath -w "$STRESS_BODY_DIR")
+STRESS_CODE_LOG="$OUT_WSL/stress_codes.log"
+
+seq 1 $STRESS_N \
+  | xargs -I{} -P "$STRESS_P" -n1 bash -c \
+    'N="{}"; curl.exe -sS -o "'"$STRESS_BODY_WIN"'\\req${N}.html" -w "%{http_code}\n" "'"$BASE"'/person/stress${N}" 2>/dev/null | tr -d "\r"' \
+  > "$STRESS_CODE_LOG" || true
+
+# Step 2: count HTTP 200 responses.
+STRESS_TOTAL=$(wc -l < "$STRESS_CODE_LOG" | tr -d ' ')
+STRESS_OK=$(grep -c '^200$' "$STRESS_CODE_LOG" || true)
+STRESS_OK=${STRESS_OK:-0}
+
+if [[ "$STRESS_TOTAL" != "$STRESS_N" ]]; then
+  fail "probe 19 — expected $STRESS_N HTTP codes, got $STRESS_TOTAL (xargs or server misbehaved)"
+fi
+if [[ "$STRESS_OK" != "$STRESS_N" ]]; then
+  echo "--- $STRESS_CODE_LOG (non-200 lines) ---" >&2
+  grep -v '^200$' "$STRESS_CODE_LOG" >&2 || true
+  fail "probe 19 — $STRESS_OK/$STRESS_N returned 200; server crashed or errored under concurrent load"
+fi
+
+# Step 3: output-integrity check — each body file must contain the correct email.
+# The /person/<name> route constructs email as "<name>@example.com".
+# A per-request output contamination (mixed engine state) would produce a body
+# with a DIFFERENT number's email.
+echo "  checking output integrity for all $STRESS_N responses..."
+for N in $(seq 1 $STRESS_N); do
+  BODY_FILE="$STRESS_BODY_DIR/req${N}.html"
+  if [[ ! -f "$BODY_FILE" ]]; then
+    STRESS_FAIL=$(( STRESS_FAIL + 1 ))
+    echo "  MISSING body file for req $N" >&2
+    continue
+  fi
+  EXPECTED="stress${N}@example.com"
+  if ! grep -q "$EXPECTED" "$BODY_FILE"; then
+    STRESS_FAIL=$(( STRESS_FAIL + 1 ))
+    if [[ "$STRESS_FAIL" -le 5 ]]; then
+      echo "  OUTPUT MISMATCH req $N: expected '$EXPECTED' not found in body" >&2
+      head -5 "$BODY_FILE" >&2 || true
+    fi
+  fi
+done
+
+if [[ "$STRESS_FAIL" -gt "0" ]]; then
+  fail "probe 19 — $STRESS_FAIL/$STRESS_N output-integrity failures; shared engine state likely leaking between concurrent requests (race on TWebStencilsEngine)"
+fi
+
+# Post-stress health check.
+POST_STRESS_CODE=$(curl.exe -sS -o NUL -w '%{http_code}' "$BASE/about" | tr -d '\r')
+[[ "$POST_STRESS_CODE" == "200" ]] \
+  || fail "probe 19 — server unhealthy after stress ($STRESS_N reqs) — /about = HTTP $POST_STRESS_CODE"
+
+echo "PASS probe 19: $STRESS_N/$STRESS_N concurrent requests — all HTTP 200 AND correct per-request output (no cross-request engine contamination)"
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
@@ -690,5 +770,6 @@ echo "  probe 15 ABeforeRender per-call hook         : PASS"
 echo "  probe 16 AddLookupVar (D13-only)             : ${PROBE16_VERDICT}"
 echo "  probe 17 AddWhitelistClass (D13-only)        : ${PROBE17_VERDICT}"
 echo "  probe 18 AddInitVar lazy registration        : PASS"
+echo "  probe 19 concurrent output-integrity ($STRESS_N reqs, P=$STRESS_P): PASS"
 echo "PASS"
 exit 0

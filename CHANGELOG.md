@@ -3,6 +3,41 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.7] - 2026-12-30
+
+### Fixed
+
+- **Gate probes 4 and 5 assertions corrected** (`tests/run-http-gate.sh`).
+  Probes 4 and 5 had been asserting HTTP 500 for `@LoginRequired` failures.
+  v0.2.4 changed the behavior so that horse-webstencils wraps the auth exception
+  as `EHorseException.Status(Unauthorized)` → HTTP 401. The gate was written before
+  v0.2.4 and had not been re-run against the v0.2.4+ binary until this session.
+  Assertions updated to expect HTTP 401. No code change — gate-only fix.
+
+- **Thread safety: `TWebStencilsEngine` race eliminated** (`Horse.WebStencils.pas`).
+  Previously a single `class var FEngine` was shared across all concurrent requests.
+  `TWebStencilsProcessor.Engine := FEngine` and the subsequent `LProcessor.Free` both
+  call into `FEngine`'s internal `FreeNotification` / `RemoveFreeNotification` chain,
+  which modifies `FEngine.FFreeNotifies` (a `TList`) from arbitrary concurrent threads
+  — a data race under sustained load.  Fix: create a fresh `TWebStencilsEngine`
+  per `Content()` call, set `RootDirectory` and `DefaultFileExt` from the
+  read-only class vars, then free it in the same `finally` block.  The class-var
+  `FEngine` field is removed; `SetViewPath` / `SetDefaultExtension` now update
+  only the class-var cache.  `@AddPage` / `@RenderPages` / `@ExtraHeader` /
+  `@RenderHeader` are unaffected — the per-request engine carries the same
+  `RootDirectory` as before.
+
+### Added
+
+- **Probe 19** in `tests/run-http-gate.sh`: 500 concurrent requests at P=50
+  with output-integrity check — each response is verified to contain the
+  correct per-request email (not output from a different concurrent request).
+  Catches shared-engine contamination and crash under sustained parallel load.
+  **VALIDATED 2026-12-30: D13 Florence 19/19 PASS. D12.2 not re-run at 19 probes
+  (last result: 16 PASS + 2 SKIP at 18 probes, 2026-12-18).** Working-set delta for
+  probe 11 (500 serial): 96 KB (0.1 KB/req) — no memory leak from per-request engine
+  creation.
+
 ## [0.2.6] - 2026-12-30
 
 ### Added

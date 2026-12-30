@@ -291,7 +291,7 @@ including the `libsqlite3-dev` requirement for FireDAC SQLite on Linux).
 
 ## Live HTTP gate
 
-`tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with thirteen probes:
+`tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with nineteen probes:
 
 1. `@LayoutPage` resolves through the engine's `OnFile` handler
 2. `@AddVar` + RTTI property interpolation
@@ -311,6 +311,7 @@ including the `libsqlite3-dev` requirement for FireDAC SQLite on Linux).
 16. `AddLookupVar` wrapper over Delphi 13's new `TWebStencilsLookupFunc` — lookup-function-backed variables that bypass `OnValue` entirely for `@name.prop` reads. **Delphi 13 Florence only** (the backing 4-arg `TWebStencilsProcessor.AddVar` overload does not exist on 12.2); probe SKIPs cleanly on D12.2.
 17. `AddWhitelistClass` wrapper over Delphi 13's class-level `TWebStencilsProcessor.Whitelist` — member allow/block list enforced during RTTI resolution; filters out properties absent from the allow-list. **Delphi 13 Florence only** (the backing class property does not exist on 12.2); probe SKIPs cleanly on D12.2.
 18. `AddInitVar` wrapper over Delphi 12.2+ `TWebStencilsProcessor.AddInitFunc` — lazy variable registration; the init function only fires on the first template read. Works on both compilers.
+19. Concurrent output-integrity stress — 500 requests at P=50 to `/person/stressN` routes; each response body verified to contain the correct per-request email. Proves no cross-request engine contamination under sustained parallel load.
 
 Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the script uses `curl.exe` so it works regardless of WSL2 networking mode.
 
@@ -320,10 +321,10 @@ Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the scri
 |---|---|
 | Compiles on Delphi 12.2 Win32 | ✅ Verified |
 | Compiles on Delphi 13 Florence Win32 | ✅ Verified |
-| 18-probe live HTTP gate (12.2 Win32) | ✅ 16/16 PASS + 2 SKIP (2026-12-18) — probes 16 and 17 are D13-only |
-| 18-probe live HTTP gate (13 Florence Win32) | ✅ 18/18 PASS (2026-12-18) |
+| 19-probe live HTTP gate (12.2 Win32) | Not re-run at 19 probes — last result: 16/16 PASS + 2 SKIP at 18 probes (2026-12-18); probes 16 and 17 are D13-only |
+| 19-probe live HTTP gate (13 Florence Win32) | ✅ 19/19 PASS (2026-12-30) — probe 19 concurrent output-integrity |
 | In-process unit tests (13 cases, DUnitX) | ✅ 13/13 PASS D12.2 Win32 (2026-12-30) |
-| Thread safety under sustained concurrent load | Not yet exercised |
+| Thread safety under sustained concurrent load | ✅ Probe 19: 500 concurrent requests, P=50, all correct per-request output (2026-12-30) |
 
 ## Roadmap
 

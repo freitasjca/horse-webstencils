@@ -104,7 +104,6 @@ type
     class var FOnProcessorConfigure:   THorseWebStencilsConfigureProc;
     class var FUnauthorizedViewName:   string;
     class var FInstance:               THorseWebStencilsView;
-    class var FEngine:                 TWebStencilsEngine;
     class procedure SetViewPath(const AValue: string); static;
     class procedure SetDefaultExtension(const AValue: string); static;
     class function  ResolveViewFile(const AViewName: string): string;
@@ -374,15 +373,10 @@ begin
   FDefaultExtension     := 'html';
   FUnauthorizedViewName := 'unauthorized';
   FInstance             := THorseWebStencilsView.Create;
-  FEngine           := TWebStencilsEngine.Create(nil);
-  FEngine.RootDirectory  := FViewPath;
-  FEngine.DefaultFileExt := FDefaultExtension;
 end;
 
 class destructor THorseWebStencilsView.Destroy;
 begin
-  FEngine.Free;
-  FEngine := nil;
   FInstance.Free;
   FInstance := nil;
 end;
@@ -390,13 +384,11 @@ end;
 class procedure THorseWebStencilsView.SetViewPath(const AValue: string);
 begin
   FViewPath := AValue;
-  FEngine.RootDirectory := AValue;
 end;
 
 class procedure THorseWebStencilsView.SetDefaultExtension(const AValue: string);
 begin
   FDefaultExtension := AValue;
-  FEngine.DefaultFileExt := AValue;
 end;
 
 class function THorseWebStencilsView.IsPathContained(
@@ -471,6 +463,7 @@ class function THorseWebStencilsView.Content(
 var
   LViewFile:   string;
   LProcessor:  TWebStencilsProcessor;
+  LEngine:     TWebStencilsEngine;
   LRenderCtx:  TWebStencilsRenderContext;
   LPair:       TPair<string, TObject>;
   LConfigure:  THorseWebStencilsConfigureProc;
@@ -485,9 +478,16 @@ begin
   LConfigure := FOnProcessorConfigure;
 
   LRenderCtx := TWebStencilsRenderContext.Create(AViewData);
+  // Per-request engine: each Content() call owns its own TWebStencilsEngine.
+  // A single shared engine would race on its internal FreeNotification list
+  // when LProcessor.Engine is assigned and released from concurrent threads.
+  // Cost is negligible — the engine is a lightweight config holder.
+  LEngine    := TWebStencilsEngine.Create(nil);
   LProcessor := TWebStencilsProcessor.Create(nil);
   try
-    LProcessor.Engine        := FEngine;  // RootDirectory lets @AddPage/@RenderPages find fragments
+    LEngine.RootDirectory  := FViewPath;        // read-only class vars — safe
+    LEngine.DefaultFileExt := FDefaultExtension;
+    LProcessor.Engine        := LEngine;  // RootDirectory lets @AddPage/@RenderPages find fragments
     LProcessor.InputFileName := LViewFile;
     LProcessor.OnFile        := FInstance.DoOnFile;  // processor OnFile takes priority over engine
     LProcessor.OnValue       := LRenderCtx.DoOnValue;
@@ -544,6 +544,7 @@ begin
     end;
   finally
     LProcessor.Free;
+    LEngine.Free;
     LRenderCtx.Free;
   end;
 end;
