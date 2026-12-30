@@ -108,7 +108,7 @@ begin
   FSavedUnauthorized := THorseWebStencilsView.UnauthorizedViewName;
 
   FTempDir := TPath.Combine(TPath.GetTempPath,
-                Format('ws_test_%d_%d', [GetTickCount64, Random(MaxInt)]));
+                Format('ws_test_%d_%d', [Random(High(Integer)), Random(High(Integer))]));
   TDirectory.CreateDirectory(FTempDir);
 
   THorseWebStencilsView.ViewPath               := FTempDir;

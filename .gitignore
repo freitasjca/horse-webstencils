@@ -114,3 +114,10 @@ samples/**/Win64/
 samples/**/Linux64/
 samples/**/__history/
 samples/**/__recovery/
+
+# DUnitX suite build artefacts (tests/)
+tests/*.res
+
+# PAServer deploy manifests and OTA resource bundles (IDE/PAServer-generated)
+samples/**/*.deployproj
+samples/**/*.otares
