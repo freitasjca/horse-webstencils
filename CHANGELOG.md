@@ -33,8 +33,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with output-integrity check — each response is verified to contain the
   correct per-request email (not output from a different concurrent request).
   Catches shared-engine contamination and crash under sustained parallel load.
-  **VALIDATED 2026-12-30: D13 Florence 19/19 PASS. D12.2 not re-run at 19 probes
-  (last result: 16 PASS + 2 SKIP at 18 probes, 2026-12-18).** Working-set delta for
+  **VALIDATED 2026-12-30: D12.2 Athens Update 2 Win32 Debug: 17 PASS + 2 SKIP;
+  D13 Florence Win32 Debug: 19/19 PASS.** Working-set delta for
   probe 11 (500 serial): 96 KB (0.1 KB/req) — no memory leak from per-request engine
   creation.
 

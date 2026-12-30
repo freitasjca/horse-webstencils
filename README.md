@@ -321,7 +321,7 @@ Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the scri
 |---|---|
 | Compiles on Delphi 12.2 Win32 | ✅ Verified |
 | Compiles on Delphi 13 Florence Win32 | ✅ Verified |
-| 19-probe live HTTP gate (12.2 Win32) | Not re-run at 19 probes — last result: 16/16 PASS + 2 SKIP at 18 probes (2026-12-18); probes 16 and 17 are D13-only |
+| 19-probe live HTTP gate (12.2 Win32) | ✅ 17 PASS + 2 SKIP (2026-12-30) — probes 16 and 17 are D13-only |
 | 19-probe live HTTP gate (13 Florence Win32) | ✅ 19/19 PASS (2026-12-30) — probe 19 concurrent output-integrity |
 | In-process unit tests (13 cases, DUnitX) | ✅ 13/13 PASS D12.2 Win32 (2026-12-30) |
 | Thread safety under sustained concurrent load | ✅ Probe 19: 500 concurrent requests, P=50, all correct per-request output (2026-12-30) |
