@@ -3,6 +3,32 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **`THorseWebStencilsView.AddModule`** (`Horse.WebStencils.pas`).
+  Thin wrapper over `TWebStencilsProcessor.AddModule` (Delphi 12.2+).
+  Registers all published properties of a module object that are annotated
+  with `[WebStencilsVar]` as template variables. The bare attribute uses the
+  property name as the variable name; `[WebStencilsVar('alias')]` renames it.
+  Requires a `{$M+}` scope on the module class (or inherit from `TPersistent`)
+  so the published section exposes RTTI.
+
+- **`/module-demo` route in `samples/basic/`** — demonstrates `AddModule` with
+  a `TModuleBundle` whose `Author: TPerson` (bare `[WebStencilsVar]`) resolves
+  as `@Author.Name` and `Data: TStats` with `[WebStencilsVar('stats')]` resolves
+  as `@stats.Count`.
+
+- **`/module` route in `samples/complete/`** — `AddModule` demo in the complete
+  sample, linked from the navigation bar.
+
+- **Probe 20** in `tests/run-http-gate.sh`: verifies `AddModule` reflective
+  `[WebStencilsVar]` registration — member-name path (sentinel
+  `MODULE_PERSON_a9f3`) and renamed-var path (sentinel `stats-count-7`).
+  **VALIDATED 2026-12-30: D12.2 Athens Update 2 Win32 Debug: 18 PASS + 2 SKIP;
+  D13 Florence Win32 Debug: 20/20 PASS.**
+
 ## [0.2.7] - 2026-12-30
 
 ### Fixed
