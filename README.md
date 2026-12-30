@@ -322,7 +322,7 @@ Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the scri
 | Compiles on Delphi 13 Florence Win32 | ✅ Verified |
 | 18-probe live HTTP gate (12.2 Win32) | ✅ 16/16 PASS + 2 SKIP (2026-12-18) — probes 16 and 17 are D13-only |
 | 18-probe live HTTP gate (13 Florence Win32) | ✅ 18/18 PASS (2026-12-18) |
-| In-process unit tests | Not yet added |
+| In-process unit tests (13 cases, DUnitX) | ✅ Added `tests/Horse.WebStencils.TestCase.pas` — pending first IDE run |
 | Thread safety under sustained concurrent load | Not yet exercised |
 
 ## Roadmap
