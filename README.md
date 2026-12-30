@@ -324,7 +324,7 @@ Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the scri
 | Compiles on Delphi 13 Florence Win32 | ✅ Verified |
 | 20-probe live HTTP gate (12.2 Win32) | ✅ 18 PASS + 2 SKIP (2026-12-30) — probes 16 and 17 are D13-only |
 | 20-probe live HTTP gate (13 Florence Win32) | ✅ 20/20 PASS (2026-12-30) — probe 20 AddModule [WebStencilsVar] |
-| In-process unit tests (13 cases, DUnitX) | ✅ 13/13 PASS D12.2 Win32 (2026-12-30) |
+| In-process unit tests (13 cases, DUnitX) | ✅ 13/13 PASS D12.2 Win32 + D13 Win32 (2026-12-30) |
 | Thread safety under sustained concurrent load | ✅ Probe 19: 500 concurrent requests, P=50, all correct per-request output (2026-12-30) |
 
 ## Roadmap

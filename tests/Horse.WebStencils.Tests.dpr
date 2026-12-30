@@ -48,6 +48,17 @@ var
 begin
   Randomize;
 
+  WriteLn(Format('compiler: Delphi %s (CV %.1f)', [
+    {$IF CompilerVersion >= 37.0}
+    '13 Florence'
+    {$ELSEIF CompilerVersion >= 36.0}
+    '12.x Athens'
+    {$ELSE}
+    '< 12 (unsupported)'
+    {$IFEND},
+    CompilerVersion]));
+  WriteLn;
+
   LRunner := TDUnitX.CreateRunner;
   LRunner.UseRTTI := True;
 
