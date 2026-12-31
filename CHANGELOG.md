@@ -3,6 +3,20 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] - 2026-12-31
+
+### Added
+
+- **`Horse.WebStencils.Session.pas`** — thin bridge unit that reads auth state
+  from horse-session's `TPrincipal` and forwards it to
+  `THorseWebStencilsView.Render`/`Content` automatically.  Routes use
+  `THorseWebStencilsSessionView.Render(Res, 'view', nil, Req)` instead of
+  `THorseWebStencilsView.Render(..., True, 'admin')` — no explicit
+  `AUserLoggedIn`/`AUserRoles` arguments.  Requires horse-session
+  >= 0.1.0-alpha.4 on the project search path; `Horse.WebStencils.pas` itself
+  gains no dependency.  The companion unit only links in when explicitly added
+  to a project's `uses` clause.
+
 ## [0.2.9] - 2026-12-31
 
 ### Fixed
