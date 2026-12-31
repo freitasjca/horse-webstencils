@@ -740,9 +740,12 @@ before the handler's `try/finally` tears the object down.
 it's in the current docs — the DocWiki shows Florence (13) by default. Flip
 the version selector or verify against a 12.2 install before using `@switch`,
 session APIs, or whitelist features. The 12.2 rows above are **source-audit
-confirmed** (file `Web.Stencils.pas` shipped with RAD Studio 12.2); the 13-only
-rows come from Embarcadero release notes and remain **UNVALIDATED** here
-pending access to a 13 install.
+confirmed** (file `Web.Stencils.pas` shipped with RAD Studio 12.2). The 13-only
+rows were initially from Embarcadero release notes; they are now
+**RUNTIME-VALIDATED** via horse-webstencils gate probes run against a Delphi 13
+Florence Win32 install (CV 37.0): AddLookupVar (probe 16, 2026-12-17),
+AddWhitelistClass (probe 17, 2026-12-17), @query.* via ProcessorRequest (probe
+21, 2026-12-31). D13 gate: 22/22 PASS (2026-12-31).
 
 ---
 
@@ -907,5 +910,5 @@ Still UNVALIDATED: §13 debugging checklist. §10 thread-safety has a smoke test
 | 13 | Debugging checklist | **UNVALIDATED** — practical advice |
 | 14 | `OnValue` RTTI type-dispatch via `TWebStencilsRenderContext` (clean-room — DMVCF is reference only) | **COMPILE-VALIDATED ONLY** (corrected 2026-12-18) — code compiles and TValueToString's per-kind dispatch is syntactically sound, but probe 14 does NOT exercise it. WebStencils' native `GetObjectProperty` resolves AddVar'd objects via `TValue.ToString(FormatSettings)` before OnValue fires; the native output for `tkInteger`, `tkFloat/TDate`, `tkEnumeration/Boolean` is identical to our TValueToString output, so probe 14 cannot distinguish paths. Any real validation of DoOnValue would require a template referencing a name NOT passed through AViewData. Published properties being RTTI-accessible without `{$M+}` IS correct (that's a Delphi RTTI fact), but probe 14 doesn't actually exercise our access path. |
 | 15 | `TBindingMethodsFactory.RegisterMethod` API + neutral `upper` example (clean-room — helper set is a horse-webstencils design decision, do not copy DMVCF names/bodies) | **RUNTIME-VALIDATED** (probe 13, 2026-12-16) — `upper`, `lower`, `trim`, `toJson`, `defined` registered in `Horse.WebStencils.Helpers.pas`. `@(helper(var))` works; `@if helper(var)` does NOT invoke helpers. `toJson` requires `published` properties + camelCase key names; output is HTML-escaped |
-| 16 | Official-sources URLs + 12.2 vs 13 feature matrix | URLs **VALIDATED** reachable 2026-12; 12.2 rows **SOURCE-VALIDATED** by audit; 13-only rows **UNVALIDATED** pending 13 install |
+| 16 | Official-sources URLs + 12.2 vs 13 feature matrix | URLs **VALIDATED** reachable 2026-12; 12.2 rows **SOURCE-VALIDATED** by audit; 13-only rows **RUNTIME-VALIDATED** via D13 Florence gate probes 16/17/21 (2026-12-17 and 2026-12-31) |
 | 17 | `Horse.WebStencils.Session` companion unit — `THorseWebStencilsSessionView`, `ExtractAuth`, horse-session peer dep | **RUNTIME-VALIDATED** (probe 22, 2026-12-31) on **Delphi 13 Florence Win32 AND Delphi 12.2 Athens Win32** — `/session-demo` route creates `TPrincipal(IsAuthenticated=True, Roles=['admin'])`, calls `SetPrincipal`, renders via `THorseWebStencilsSessionView.Render`; template guards `SESSION_AUTH_PASS_b3e7c1` with `@LoginRequired(admin)`; body contains sentinel on both compilers. D13 gate: 22/22 PASS (2026-12-31). D12.2 gate: 19 PASS + 3 SKIP (2026-12-31). |
