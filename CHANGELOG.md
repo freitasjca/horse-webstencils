@@ -3,6 +3,43 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.3] - 2026-12-31
+
+### Added
+
+- **`THorseWebStencilsView.HasVar`** — class function that returns `True` if a
+  name is already registered on a given `TWebStencilsProcessor` (or on its
+  linked engine).  Delegates directly to `AProcessor.HasVar`.  Returns `False`
+  when `AProcessor` is nil.  Call from inside an `ABeforeRender` closure to
+  guard duplicate `AddVar` calls when `DuplicateBehavior = ddError`.
+
+- **`THorseWebStencilsView.DuplicateBehavior: TWebStencilsDataVarDuplicates`**
+  — class property that controls how the per-request processor responds when
+  `AddVar` is called with a name already registered.  Applied to every processor
+  created by `Content()`.  Valid values: `ddIgnore` (default — later call is a
+  no-op), `ddReplace` (later call replaces the earlier binding), `ddError`
+  (later call raises).  Set once at app startup.
+
+- **`THorseWebStencilsView.AddWhitelistType`** (Delphi 13 only) — same as
+  `AddWhitelistClass` but accepts a `PTypeInfo` parameter.  Use when the type
+  is not a class (record, interface).  Pass `TypeInfo(TMyRecord)`.
+
+- **`THorseWebStencilsView.AddWhitelistObject`** (Delphi 13 only) — same as
+  `AddWhitelistClass` but accepts a live `TObject` instance.  The whitelist
+  entry is keyed on that specific object, not its class.
+
+- **Probe 24** in the HTTP gate — runtime validation of `HasVar`:
+  `GET /has-var` checks `HasVar` returns `False` before and `True` after a
+  manual `AddVar` inside `ABeforeRender`; response body carries
+  `HAS_VAR_OK_7a2b1c`.  Also added `has-var.html` to `samples/basic/views/`.
+
+- **Probe 25** in the HTTP gate — runtime validation of `DuplicateBehavior`:
+  `GET /dup-var` saves/sets `ddReplace`, registers `greeting` twice with
+  different `TBeforeRenderMarker` objects; template `dup-var.html` renders
+  `@greeting.Marker`; response body carries `DUP_VAR_OK_b5e82f` and
+  `SECOND_93a1`, proving the second `AddVar` won.  Also added `dup-var.html`
+  to `samples/basic/views/`.
+
 ## [0.3.2] - 2026-12-31
 
 ### Added

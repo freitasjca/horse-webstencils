@@ -68,7 +68,8 @@ uses
   System.SysUtils,
   System.IOUtils,
   System.Classes,
-  System.Generics.Collections;
+  System.Generics.Collections,
+  System.TypInfo;
 
 type
   THorseWebStencilsConfigureProc = reference to procedure(
@@ -104,6 +105,7 @@ type
     class var FOnProcessorConfigure:   THorseWebStencilsConfigureProc;
     class var FOnProcessorError:       TWebStencilsErrorEvent;
     class var FUnauthorizedViewName:   string;
+    class var FDuplicateBehavior:      TWebStencilsDataVarDuplicates;
     class var FInstance:               THorseWebStencilsView;
     class procedure SetViewPath(const AValue: string); static;
     class procedure SetDefaultExtension(const AValue: string); static;
@@ -157,6 +159,29 @@ type
     class property UnauthorizedViewName: string
       read  FUnauthorizedViewName
       write FUnauthorizedViewName;
+
+    // How the per-request processor responds when AddVar is called with a name
+    // that is already registered on that processor.  Applies to every processor
+    // created by Content().  Default: ddIgnore (the WebStencils native default
+    // — the second registration is silently dropped).
+    //
+    // ddIgnore  — later AddVar call is a no-op for that name
+    // ddReplace — later AddVar call replaces the previous binding
+    // ddError   — later AddVar call raises an exception
+    //
+    // Set once at app startup; not thread-safe for concurrent writes.
+    class property DuplicateBehavior: TWebStencilsDataVarDuplicates
+      read  FDuplicateBehavior
+      write FDuplicateBehavior;
+
+    // Return True if AName is already registered on AProcessor (or on its
+    // linked engine).  Call from inside an ABeforeRender closure to guard
+    // duplicate AddVar calls when DuplicateBehavior = ddError.
+    //
+    // Returns False immediately when AProcessor is nil.
+    class function HasVar(
+      const AProcessor: TWebStencilsProcessor;
+      const AName:      string): Boolean; static;
 
     // Register a lazy-constructed variable on the given processor.  Call
     // from inside an ABeforeRender closure (each per-request processor
@@ -248,14 +273,27 @@ type
     //     ['Name', 'Email'], nil, True);
     //   // Template reading @vm.Password will see an empty / error value.
     //
-    // Escape hatch for the two overloads we don't wrap (PTypeInfo and TObject):
-    //   TWebStencilsProcessor.Whitelist.Configure(...)
-    // is a public class property — call it directly for those variants.
-    //
     // Delphi 13 Florence (CompilerVersion >= 37.0) only.  Not available on
     // Delphi 12.2 — the Whitelist property itself does not exist on 12.2.
     class procedure AddWhitelistClass(
       const AClass:          TClass;
+      const AAllowedMembers: TArray<string>;
+      const ABlockedMembers: TArray<string>;
+      const AReset:          Boolean = False); static;
+
+    // Same as AddWhitelistClass but takes a PTypeInfo — use when the type
+    // is not a class (e.g. a record registered via its TypeInfo).
+    // Pass TypeInfo(TMyRecord) or TypeInfo(TMyInterface).
+    class procedure AddWhitelistType(
+      const ATypeInfo:       PTypeInfo;
+      const AAllowedMembers: TArray<string>;
+      const ABlockedMembers: TArray<string>;
+      const AReset:          Boolean = False); static;
+
+    // Same as AddWhitelistClass but takes a live TObject instance — the
+    // whitelist entry is keyed on that exact object, not its class.
+    class procedure AddWhitelistObject(
+      const AObject:         TObject;
       const AAllowedMembers: TArray<string>;
       const ABlockedMembers: TArray<string>;
       const AReset:          Boolean = False); static;
@@ -548,6 +586,7 @@ begin
     LProcessor.OnValue       := LRenderCtx.DoOnValue;
     if Assigned(FOnProcessorError) then
       LProcessor.OnError     := FOnProcessorError;
+    LProcessor.DataVarDuplicates := FDuplicateBehavior;
 
     {$IF CompilerVersion < 37.0}
     if ARequest <> nil then
@@ -657,6 +696,14 @@ begin
   AProcessor.AddModule(AModule);
 end;
 
+class function THorseWebStencilsView.HasVar(
+  const AProcessor: TWebStencilsProcessor;
+  const AName:      string): Boolean;
+begin
+  if AProcessor = nil then Exit(False);
+  Result := AProcessor.HasVar(AName);
+end;
+
 {$IF CompilerVersion >= 37.0}
 class procedure THorseWebStencilsView.AddWhitelistClass(
   const AClass:          TClass;
@@ -690,6 +737,28 @@ begin
     begin
       Result := ALookup(AVar.Name, APropName, AValue);
     end);
+end;
+
+class procedure THorseWebStencilsView.AddWhitelistType(
+  const ATypeInfo:       PTypeInfo;
+  const AAllowedMembers: TArray<string>;
+  const ABlockedMembers: TArray<string>;
+  const AReset:          Boolean);
+begin
+  if ATypeInfo = nil then Exit;
+  TWebStencilsProcessor.Whitelist.Configure(
+    ATypeInfo, AAllowedMembers, ABlockedMembers, AReset);
+end;
+
+class procedure THorseWebStencilsView.AddWhitelistObject(
+  const AObject:         TObject;
+  const AAllowedMembers: TArray<string>;
+  const ABlockedMembers: TArray<string>;
+  const AReset:          Boolean);
+begin
+  if AObject = nil then Exit;
+  TWebStencilsProcessor.Whitelist.Configure(
+    AObject, AAllowedMembers, ABlockedMembers, AReset);
 end;
 {$IFEND}
 

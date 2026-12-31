@@ -861,6 +861,32 @@ echo "$BODY" | grep -q 'ERROR_EVENT_FIRED_b4f9e2' \
   || fail "probe 23 -- /error-event returned '$BODY'; OnProcessorError did NOT fire. Causes: (1) FOnProcessorError not wired to LProcessor.OnError in Content(); (2) @nonexistent.prop fired OnValue (AHandled=True) instead of AddError; (3) views/error-event.html not staged beside the exe. Body saved to $KEEP23."
 echo "PASS probe 23: /error-event OnProcessorError class property fired for unresolved @nonexistent.prop — TWebStencilsErrorEvent wired through Content()"
 
+# ---------------------------------------------------------------------------
+# Probe 24: HasVar — returns False before AddVar, True after
+# ---------------------------------------------------------------------------
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\has-var.txt" -w '%{http_code}' \
+  "$BASE/has-var" | tr -d '\r')
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 24 -- GET /has-var returned HTTP $HTTP_CODE (expected 200)."
+BODY=$(cat "$OUT_WSL/has-var.txt")
+echo "$BODY" | grep -q 'HAS_VAR_OK_7a2b1c' \
+  || fail "probe 24 -- /has-var returned '$BODY'; HasVar did not behave correctly (expected False before AddVar, True after). Check THorseWebStencilsView.HasVar delegates to AProcessor.HasVar."
+echo "PASS probe 24: /has-var HasVar returned False before AddVar and True after"
+
+# ---------------------------------------------------------------------------
+# Probe 25: DuplicateBehavior — ddReplace makes second AddVar win
+# ---------------------------------------------------------------------------
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\dup-var.txt" -w '%{http_code}' \
+  "$BASE/dup-var" | tr -d '\r')
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 25 -- GET /dup-var returned HTTP $HTTP_CODE (expected 200)."
+BODY=$(cat "$OUT_WSL/dup-var.txt")
+echo "$BODY" | grep -q 'DUP_VAR_OK_b5e82f' \
+  || fail "probe 25 -- /dup-var returned '$BODY'; DuplicateBehavior=ddReplace did not let the second AddVar win. Check LProcessor.DataVarDuplicates := FDuplicateBehavior in Content()."
+echo "$BODY" | grep -q 'SECOND_93a1' \
+  || fail "probe 25 -- /dup-var body missing SECOND_93a1 — second AddVar marker not in rendered output."
+echo "PASS probe 25: /dup-var DuplicateBehavior=ddReplace — second AddVar overrode first"
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
@@ -888,5 +914,7 @@ echo "  probe 20 AddModule [WebStencilsVar] registration             : PASS"
   echo "  probe 21 @query.* via ProcessorRequest.Vars (D13-only)       : ${PROBE21_VERDICT}"
 echo "  probe 22 THorseWebStencilsSessionView.Render auth flow        : PASS"
 echo "  probe 23 OnProcessorError class property (v0.3.2)           : PASS"
+echo "  probe 24 HasVar before/after AddVar                          : PASS"
+echo "  probe 25 DuplicateBehavior=ddReplace second AddVar wins      : PASS"
 echo "PASS"
 exit 0

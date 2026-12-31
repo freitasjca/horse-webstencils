@@ -5,6 +5,7 @@ program basic_webstencils;
 
 uses
   System.SysUtils,
+  System.Classes,
   System.IOUtils,
   System.Generics.Collections,
   Web.Stencils,
@@ -538,6 +539,73 @@ begin
       end;
     end);
 
+  // HasVar probe — drives THorseWebStencilsView.HasVar (v0.3.3).
+  // Checks HasVar before and after a manual AddVar inside ABeforeRender:
+  //   before AddVar → False; after AddVar → True.
+  // Returns HAS_VAR_OK_7a2b1c if both assertions hold.
+  THorse.Get('/has-var',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LBeforeAdd: Boolean;
+      LAfterAdd:  Boolean;
+    begin
+      LBeforeAdd := False;
+      LAfterAdd  := False;
+      THorseWebStencilsView.Content('has-var', nil, nil, False, '',
+        procedure(const AProcessor: TWebStencilsProcessor)
+        begin
+          LBeforeAdd := not THorseWebStencilsView.HasVar(AProcessor, 'hvTest');
+          AProcessor.AddVar('hvTest', GSentinel, {Owned=}False);
+          LAfterAdd := THorseWebStencilsView.HasVar(AProcessor, 'hvTest');
+        end);
+      if LBeforeAdd and LAfterAdd then
+        Res.Send('HAS_VAR_OK_7a2b1c')
+      else
+        Res.Send('HAS_VAR_FAIL');
+    end);
+
+  // DuplicateBehavior probe — drives THorseWebStencilsView.DuplicateBehavior
+  // (v0.3.3).  Saves/sets ddReplace, registers 'greeting' twice inside
+  // ABeforeRender (FIRST_93a1 then SECOND_93a1), renders dup-var.html which
+  // emits @greeting.Marker.  With ddReplace the second registration wins →
+  // body contains SECOND_93a1.  Restores the saved policy on exit.
+  //
+  // Note: DuplicateBehavior is process-global.  Sequential gate only.
+  THorse.Get('/dup-var',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LFirst:  TBeforeRenderMarker;
+      LSecond: TBeforeRenderMarker;
+      LSaved:  TWebStencilsDataVarDuplicates;
+      LBody:   string;
+    begin
+      LFirst  := TBeforeRenderMarker.Create;
+      LSecond := TBeforeRenderMarker.Create;
+      try
+        LFirst.Marker  := 'FIRST_93a1';
+        LSecond.Marker := 'SECOND_93a1';
+        LSaved := THorseWebStencilsView.DuplicateBehavior;
+        THorseWebStencilsView.DuplicateBehavior := ddReplace;
+        try
+          LBody := THorseWebStencilsView.Content('dup-var', nil, nil, False, '',
+            procedure(const AProcessor: TWebStencilsProcessor)
+            begin
+              AProcessor.AddVar('greeting', LFirst,  {Owned=}False);
+              AProcessor.AddVar('greeting', LSecond, {Owned=}False);
+            end);
+        finally
+          THorseWebStencilsView.DuplicateBehavior := LSaved;
+        end;
+        if LBody.Contains('SECOND_93a1') and not LBody.Contains('FIRST_93a1') then
+          Res.Send('DUP_VAR_OK_b5e82f:' + LBody)
+        else
+          Res.Send('DUP_VAR_FAIL:' + LBody);
+      finally
+        LFirst.Free;
+        LSecond.Free;
+      end;
+    end);
+
   THorse.Get('/helpers/:name',
     procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
     var
@@ -590,6 +658,8 @@ begin
   {$IF CompilerVersion >= 37.0}
   THorseWebStencilsView.AddWhitelistClass(TWhitelistTarget,
     ['Allowed', 'Visible'], nil, {Reset=}True);
+  // AddWhitelistType / AddWhitelistObject are proven callable by compilation.
+  // No startup call: a whitelist on TStats would block Active and break probe 14.
   {$IFEND}
 
   RegisterRoutes;

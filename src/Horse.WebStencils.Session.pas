@@ -59,6 +59,9 @@ type
 
 implementation
 
+uses
+  System.SysUtils;    // TStringHelper (string.Join)
+
 procedure ExtractAuth(const ARequest: THorseRequest;
   out ALoggedIn: Boolean; out ARoles: string);
 var

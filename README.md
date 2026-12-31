@@ -393,12 +393,11 @@ Items planned but not yet implemented. See [CHANGELOG.md](CHANGELOG.md) for ship
 
 ### Delphi 13 whitelist — additional overloads
 
-- **`PTypeInfo` and `TObject` whitelist Configure overloads** — `AddWhitelistClass`
-  wraps only the `TClass` overload of `IWhitelist.Configure`. The `PTypeInfo` and
-  `TObject` overloads remain reachable via `TWebStencilsProcessor.Whitelist.Configure(...)`
-  directly. Thin wrappers (e.g. `AddWhitelistType(PTypeInfo, ...)` and
-  `AddWhitelistObject(TObject, ...)`) would complete the surface.
-  Guard with `{$IF CompilerVersion >= 37.0}`.
+- **`PTypeInfo` and `TObject` whitelist Configure overloads** — implemented in
+  v0.3.3 as `THorseWebStencilsView.AddWhitelistType(PTypeInfo, ...)` and
+  `THorseWebStencilsView.AddWhitelistObject(TObject, ...)`.  Both are Delphi 13
+  Florence only (`{$IF CompilerVersion >= 37.0}`), identical nil-guard pattern
+  as `AddWhitelistClass`.
 
 ### Variable registration
 
@@ -406,10 +405,12 @@ These Web.Stencils APIs exist on Delphi 12.2+ but have no horse-webstencils
 wrapper. Users can reach them via the `ABeforeRender` closure, so these are
 convenience exposures, not capability additions.
 
-- **`HasVar(AName: string): Boolean`** — introspection: is a name registered on
-  the processor or its linked engine. Trivial to expose as
-  `THorseWebStencilsView.HasVar(AProcessor, AName)`; useful for middleware that
-  wants to conditionally bind only if the name is free.
+- **`HasVar(AName: string): Boolean`** — implemented in v0.3.3 as
+  `THorseWebStencilsView.HasVar(AProcessor, AName)`.  Returns `True` if the
+  name is registered on the processor or its linked engine.  Returns `False`
+  when `AProcessor` is nil.  Useful for middleware that wants to conditionally
+  bind only if the name is free, or to guard against `ddError` raising on a
+  duplicate.
 
 ### Error handling
 
@@ -433,13 +434,12 @@ convenience exposures, not capability additions.
 
 ### Configuration knobs
 
-- **`DataVarDuplicates`** — `ddIgnore` (default) / `ddReplace` / `ddError`,
-  controlling what happens when `AddVar` is called with a name already
-  registered. Not exposed today — callers get `ddIgnore` silently.
-  A horse-webstencils class property (`THorseWebStencilsView.DuplicateBehavior`)
-  applied to every per-request processor would make the choice explicit,
-  which matters when `OnProcessorConfigure` + `ABeforeRender` both try to
-  register the same name.
+- **`DataVarDuplicates`** — implemented in v0.3.3 as
+  `THorseWebStencilsView.DuplicateBehavior: TWebStencilsDataVarDuplicates`
+  (class property, applied to every per-request processor in `Content()`).
+  Valid values: `ddIgnore` (default), `ddReplace`, `ddError`.  Set once at
+  app startup.  Useful when `OnProcessorConfigure` + `ABeforeRender` both
+  register the same name and you need explicit control over which wins.
 
 - **Per-processor `DefaultFileExt` override** — the class-level
   `THorseWebStencilsView.DefaultExtension` is applied globally via the engine.
