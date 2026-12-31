@@ -1,4 +1,4 @@
-program basic_webstencils;
+﻿program basic_webstencils;
 
 {$APPTYPE CONSOLE}
 {$R *.res}
@@ -10,7 +10,9 @@ uses
   Web.Stencils,
   Horse,
   Horse.WebStencils,
-  Horse.WebStencils.Helpers;
+  Horse.WebStencils.Helpers,
+  Horse.WebStencils.Session,
+  Horse.Session.Types;
 
 type
   // {$M+} explicit so the compiler does not warn W1055 "PUBLISHED caused
@@ -443,6 +445,25 @@ begin
     procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
     begin
       THorseWebStencilsView.Render(Res, 'query-demo', nil, Req);
+    end);
+
+  // /session-demo — gate probe 22.  Creates a TPrincipal with
+  // IsAuthenticated=True and role='admin', calls SetPrincipal, then renders
+  // with THorseWebStencilsSessionView to verify auth state flows into the
+  // template via PrincipalOf.
+  THorse.Get('/session-demo',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LPrincipal: TPrincipal;
+      LRoles:     TArray<string>;
+      LScopes:    TArray<string>;
+    begin
+      SetLength(LRoles, 1);
+      LRoles[0] := 'admin';
+      SetLength(LScopes, 0);
+      LPrincipal := TPrincipal.Create('probe-user', '', LRoles, LScopes, nil, True);
+      SetPrincipal(Req, LPrincipal);
+      THorseWebStencilsSessionView.Render(Res, 'session-demo', nil, Req);
     end);
 
   THorse.Get('/helpers/:name',

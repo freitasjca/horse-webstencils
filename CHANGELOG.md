@@ -3,6 +3,22 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.1] - 2026-12-31
+
+### Added
+
+- **`boss.json` dependency on horse-session `>= 0.1.0-alpha.4`** — declared
+  as a regular dep since `Horse.WebStencils.Session.pas` (shipped in v0.3.0)
+  uses `Horse.Session.Types` in its interface.  Projects that only use
+  `Horse.WebStencils.pas` are unaffected; horse-session is not compiled unless
+  `Horse.WebStencils.Session` is in a project's `uses` clause.
+- **`/session-demo` route in `samples/basic/`** and **probe 22** in the HTTP
+  gate — end-to-end validation of `THorseWebStencilsSessionView.Render`:
+  route creates `TPrincipal(IsAuthenticated=True, Roles=['admin'])`, calls
+  `SetPrincipal`, renders with `THorseWebStencilsSessionView`; template guards
+  `@LoginRequired(admin)` before a unique sentinel.  Gate: 22/22 D13 PASS,
+  19 PASS + 3 SKIP D12.2 (2026-12-31).
+
 ## [0.3.0] - 2026-12-31
 
 ### Added

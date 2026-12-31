@@ -811,6 +811,29 @@ else
   PROBE21_VERDICT="SKIP (D12.2)"
 fi
 
+# --- Probe 22 ----------------------------------------------------------------
+# THorseWebStencilsSessionView.Render — auth state flows from SetPrincipal
+# through PrincipalOf into the template processor.
+#
+# GET /session-demo
+# Route: creates TPrincipal(IsAuthenticated=True, Roles=['admin']), calls
+#         SetPrincipal, then renders via THorseWebStencilsSessionView.
+# Template: @LoginRequired(admin) guards SESSION_AUTH_PASS_b3e7c1 sentinel.
+#
+# Asserts:
+#   * HTTP 200  (non-200 means auth did not flow; template raised EWebSecurity)
+#   * body contains SESSION_AUTH_PASS_b3e7c1
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\session-demo.html" -w '%{http_code}' \
+  "$BASE/session-demo" | tr -d '\r')
+KEEP22="$HERE/last-session-demo-probe.html"
+cp "$OUT_WSL/session-demo.html" "$KEEP22" 2>/dev/null || true
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 22 -- GET /session-demo returned HTTP $HTTP_CODE (expected 200). Auth did not flow from SetPrincipal through PrincipalOf into THorseWebStencilsSessionView. Body saved to $KEEP22."
+BODY=$(cat "$OUT_WSL/session-demo.html")
+echo "$BODY" | grep -q 'SESSION_AUTH_PASS_b3e7c1' \
+  || fail "probe 22 -- /session-demo missing SESSION_AUTH_PASS_b3e7c1; @LoginRequired(admin) blocked the content, so either UserLoggedIn=False or UserRoles does not contain 'admin'. ExtractAuth did not propagate the principal. Body saved to $KEEP22."
+echo "PASS probe 22: /session-demo THorseWebStencilsSessionView.Render reads TPrincipal via PrincipalOf, sets UserLoggedIn+UserRoles, @LoginRequired(admin) passes"
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
@@ -836,5 +859,6 @@ echo "  probe 18 AddInitVar lazy registration        : PASS"
 echo "  probe 19 concurrent output-integrity ($STRESS_N reqs, P=$STRESS_P): PASS"
 echo "  probe 20 AddModule [WebStencilsVar] registration             : PASS"
   echo "  probe 21 @query.* via ProcessorRequest.Vars (D13-only)       : ${PROBE21_VERDICT}"
+echo "  probe 22 THorseWebStencilsSessionView.Render auth flow        : PASS"
 echo "PASS"
 exit 0

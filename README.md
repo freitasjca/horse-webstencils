@@ -357,8 +357,8 @@ Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the scri
 |---|---|
 | Compiles on Delphi 12.2 Win32 | ✅ Verified |
 | Compiles on Delphi 13 Florence Win32 | ✅ Verified |
-| 21-probe live HTTP gate (12.2 Win32) | ✅ 18 PASS + 3 SKIP (2026-12-31) — probes 16, 17, 21 are D13-only |
-| 21-probe live HTTP gate (13 Florence Win32) | ✅ 21/21 PASS (2026-12-31) — probe 21 @query.* via ProcessorRequest |
+| 22-probe live HTTP gate (12.2 Win32) | ✅ 19 PASS + 3 SKIP (2026-12-31) — probes 16, 17, 21 are D13-only |
+| 22-probe live HTTP gate (13 Florence Win32) | ✅ 22/22 PASS (2026-12-31) — probe 22 THorseWebStencilsSessionView auth flow |
 | In-process unit tests (13 cases, DUnitX) | ✅ 13/13 PASS D12.2 Win32 + D13 Win32 (2026-12-30) |
 | Thread safety under sustained concurrent load | ✅ Probe 19: 500 concurrent requests, P=50, all correct per-request output (2026-12-30) |
 
