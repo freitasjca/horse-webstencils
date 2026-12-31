@@ -70,7 +70,7 @@ begin
       end;
     end);
 
-  // Template with auth state — pass logged-in and roles from your session.
+  // Template with auth state — explicit form (any session source):
   THorse.Get('/admin',
     procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
     begin
@@ -78,6 +78,15 @@ begin
         Res, 'admin', nil, Req,
         {AUserLoggedIn=}SessionIsLoggedIn,
         {AUserRoles=}   SessionRoles);
+    end);
+
+  // Template with auth state — automatic form (horse-session middleware):
+  // uses Horse.WebStencils.Session;
+  THorse.Use(HorseSession);
+  THorse.Get('/dashboard',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    begin
+      THorseWebStencilsSessionView.Render(Res, 'dashboard', nil, Req);
     end);
 
   THorse.Listen(9000);
@@ -167,6 +176,31 @@ class procedure Render(
 ```
 
 Calls `Content` and writes the result to `AResponse` with `Content-Type: text/html`. Equivalent to `Res.ContentType('text/html').Send(Content(...))`.
+
+### `THorseWebStencilsSessionView` — horse-session adapter
+
+Companion unit `Horse.WebStencils.Session` (v0.3.0). Reads auth state from
+horse-session's `TPrincipal` automatically so routes don't pass `AUserLoggedIn`/`AUserRoles` explicitly.
+
+```pascal
+uses
+  Horse.Session,              // horse-session middleware
+  Horse.WebStencils.Session;  // companion unit
+
+// At startup:
+THorse.Use(HorseSession);
+
+// In a route:
+THorseWebStencilsSessionView.Render(Res, 'dashboard', nil, Req);
+```
+
+If `PrincipalOf(Req)` returns `nil` or the principal is not authenticated, the render proceeds with `UserLoggedIn=False` and `UserRoles=''` — the same behaviour as the explicit form for anonymous requests.
+
+**Peer dependency**: horse-session `>= 0.1.0-alpha.4` must be on the project search path. It is not declared in `boss.json` so `Horse.WebStencils.pas` itself gains no new dependency. The companion unit only links into a binary when explicitly `uses`'d.
+
+```
+boss install github.com/freitasjca/horse-session
+```
 
 ### View data ownership
 
@@ -291,7 +325,7 @@ including the `libsqlite3-dev` requirement for FireDAC SQLite on Linux).
 
 ## Live HTTP gate
 
-`tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with twenty probes:
+`tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with twenty-one probes:
 
 1. `@LayoutPage` resolves through the engine's `OnFile` handler
 2. `@AddVar` + RTTI property interpolation
@@ -313,6 +347,7 @@ including the `libsqlite3-dev` requirement for FireDAC SQLite on Linux).
 18. `AddInitVar` wrapper over Delphi 12.2+ `TWebStencilsProcessor.AddInitFunc` — lazy variable registration; the init function only fires on the first template read. Works on both compilers.
 19. Concurrent output-integrity stress — 500 requests at P=50 to `/person/stressN` routes; each response body verified to contain the correct per-request email. Proves no cross-request engine contamination under sustained parallel load.
 20. `AddModule` reflective `[WebStencilsVar]` registration — `/module-demo` route calls `THorseWebStencilsView.AddModule(AProcessor, LBundle)`; member-name path (`Author: TPerson` bare attr → sentinel `MODULE_PERSON_a9f3`) and renamed-var path (`Data: TStats` with `[WebStencilsVar('stats')]` → sentinel `stats-count-7`). Works on both D12.2 and D13.
+21. `@query.*` variables via `ProcessorRequest` — `/query-demo?search=hello&page=2`; body must contain `search-hello` and `page-2`. Delphi 13 Florence only (probe SKIPs cleanly on D12.2, which uses `WebRequest.QueryFields` automatically).
 
 Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the script uses `curl.exe` so it works regardless of WSL2 networking mode.
 
@@ -322,30 +357,14 @@ Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the scri
 |---|---|
 | Compiles on Delphi 12.2 Win32 | ✅ Verified |
 | Compiles on Delphi 13 Florence Win32 | ✅ Verified |
-| 20-probe live HTTP gate (12.2 Win32) | ✅ 18 PASS + 2 SKIP (2026-12-30) — probes 16 and 17 are D13-only |
-| 20-probe live HTTP gate (13 Florence Win32) | ✅ 20/20 PASS (2026-12-30) — probe 20 AddModule [WebStencilsVar] |
+| 21-probe live HTTP gate (12.2 Win32) | ✅ 18 PASS + 3 SKIP (2026-12-31) — probes 16, 17, 21 are D13-only |
+| 21-probe live HTTP gate (13 Florence Win32) | ✅ 21/21 PASS (2026-12-31) — probe 21 @query.* via ProcessorRequest |
 | In-process unit tests (13 cases, DUnitX) | ✅ 13/13 PASS D12.2 Win32 + D13 Win32 (2026-12-30) |
 | Thread safety under sustained concurrent load | ✅ Probe 19: 500 concurrent requests, P=50, all correct per-request output (2026-12-30) |
 
 ## Roadmap
 
-Items planned but not yet implemented. Items already shipped in v0.2.1 /
-v0.2.2 (BeforeRender, AddLookupVar, AddWhitelistClass) are documented in
-[CHANGELOG.md](CHANGELOG.md).
-
-### Auth and session
-
-- **`@query` variables on Delphi 13 Florence** — `@query.param` template variables
-  are unavailable when `WebRequest` is not assigned (which is required on Delphi 13
-  to prevent the engine from overriding `UserLoggedIn`). Enabling `@query` support on
-  Delphi 13 requires integrating `ProcessorRequest`, the new Delphi 13 HTTP pipeline
-  object introduced in `Web.Stencils`.
-
-- **Session middleware integration** — auth state is currently passed explicitly via
-  `AUserLoggedIn`/`AUserRoles` parameters on every `Render`/`Content` call. A thin
-  adapter that reads from a Horse-compatible session store (e.g. horse-jwt or a custom
-  session middleware) and populates these values automatically would remove the
-  per-call boilerplate for apps that have a session layer.
+Items planned but not yet implemented. See [CHANGELOG.md](CHANGELOG.md) for shipped items.
 
 ### Type resolution
 
@@ -384,26 +403,8 @@ v0.2.2 (BeforeRender, AddLookupVar, AddWhitelistClass) are documented in
 ### Variable registration
 
 These Web.Stencils APIs exist on Delphi 12.2+ but have no horse-webstencils
-wrapper. Users can reach them via the `ABeforeRender` closure
-(`AProcessor.AddInitFunc(...)` etc.), so these are convenience exposures,
-not capability additions.
-
-- **`AddInitFunc(AName, AInitFunc, AOwned)`** — lazy variable registration.
-  The init function is called the first time the template references
-  `@name.<anything>`. Useful when building the view-model object is expensive
-  and not every view needs it. A horse-webstencils wrapper
-  (e.g. `THorseWebStencilsView.AddInitVar(AProcessor, AName, AInitFunc)` on
-  the ABeforeRender hook) would mirror the `AddLookupVar` shape.
-  Delphi 13 Florence adds a 4-arg overload with a lookup func
-  (guard that variant with `{$IF CompilerVersion >= 37.0}`).
-
-- **`AddModule(AModule)` + `[WebStencilsVar]` attribute** — reflects over
-  `AModule`'s public/published members and registers every one marked with
-  the `[WebStencilsVar]` attribute. The processor calls this automatically
-  for its `Owner` when `Engine` is `nil`. Horse-webstencils creates per-request
-  processors with `nil` owner, so attribute-driven registration is unused today.
-  A wrapper would let callers group related view-model fields on one class and
-  register them en masse with one call.
+wrapper. Users can reach them via the `ABeforeRender` closure, so these are
+convenience exposures, not capability additions.
 
 - **`HasVar(AName: string): Boolean`** — introspection: is a name registered on
   the processor or its linked engine. Trivial to expose as
