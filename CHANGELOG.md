@@ -3,6 +3,30 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.9] - 2026-12-31
+
+### Fixed
+
+- **`@query.*` template variables on Delphi 13 Florence** (`Horse.WebStencils.pas`).
+  Previously, `@query.param` was unavailable on Delphi 13 because:
+  1. Assigning `WebRequest` triggered an internal auth-override (Content() L2776–2783
+     reads `WebRequest.AuthUserName`; empty on plain GETs → forces `UserLoggedIn=False`).
+  2. Merely referencing `TWebPostProcessorRequest` in the binary activates D13's new
+     pipeline mode, which unconditionally dereferences `ProcessorRequest` — causing an
+     access violation when it was nil (routes with `ARequest=nil`, e.g. `/escapes`).
+  The fix: on Delphi 13+, `ProcessorRequest` is **always** created (even when
+  `ARequest=nil`). `ProcessorRequest.Vars` is populated from `ARequest.Query.Dictionary`
+  when a request is present; `GetLoggedUserFunc` is set when `AUserLoggedIn=True` to
+  preserve the caller's auth state without a `WebRequest`. On Delphi 12.2 the existing
+  `WebRequest` path is unchanged. Gate: probe 21 (`/query-demo?search=hello&page=2`,
+  D13-only). D13 gate: **21/21 PASS**.
+
+### Added
+
+- **`/query-demo` route in `samples/basic/`** — demonstrates `@query.search` and
+  `@query.page` resolved via `ProcessorRequest.Vars` (D13). The gate proves both
+  parameters reach the template. D12.2 uses `WebRequest.QueryFields` automatically.
+
 ## [0.2.8] - 2026-12-30
 
 ### Added

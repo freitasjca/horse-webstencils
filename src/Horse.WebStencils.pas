@@ -497,6 +497,10 @@ var
   LRenderCtx:  TWebStencilsRenderContext;
   LPair:       TPair<string, TObject>;
   LConfigure:  THorseWebStencilsConfigureProc;
+  {$IF CompilerVersion >= 37.0}
+  LProcReq:   TWebPostProcessorRequest;
+  LQueryPair: TPair<string, string>;
+  {$IFEND}
 begin
   LViewFile := ResolveViewFile(AViewName);
 
@@ -525,11 +529,29 @@ begin
     {$IF CompilerVersion < 37.0}
     if ARequest <> nil then
       LProcessor.WebRequest := ARequest.RawWebRequest;
+    {$ELSE}
+    // Delphi 13+: assigning WebRequest causes Content() to override
+    // AUserLoggedIn from WebRequest.AuthUserName (empty on plain GET
+    // requests → forces UserLoggedIn False, clobbering our value).
+    // Web.Stencils ~L2776-2783.  Fix: always set ProcessorRequest instead:
+    //   Vars              → @query.* template variables (empty when ARequest=nil)
+    //   GetLoggedUserFunc → bypasses the WebRequest auth-override path
+    // ProcessorRequest must be set even when ARequest=nil: TWebPostProcessorRequest
+    // is used in this unit, and its class constructor switches D13's pipeline to a
+    // mode where Content() unconditionally dereferences ProcessorRequest.
+    LProcReq := TWebPostProcessorRequest.Create;
+    if ARequest <> nil then
+      for LQueryPair in ARequest.Query.Dictionary do
+        LProcReq.Vars.Add(LQueryPair.Key + '=' + LQueryPair.Value);
+    if AUserLoggedIn then
+      LProcReq.GetLoggedUserFunc :=
+        function(out ARoles: string): Boolean
+        begin
+          ARoles := AUserRoles;
+          Result := True;
+        end;
+    LProcessor.ProcessorRequest := LProcReq;
     {$IFEND}
-    // Delphi 13+: Content() overrides UserLoggedIn from WebRequest's
-    // AuthUserName/session (Web.Stencils ~L2776-2783), clobbering
-    // caller-set values. Skip WebRequest; @session still works via
-    // TWebStencilsFakeSession. Limitation: @query unavailable in Delphi 13+.
 
     LProcessor.UserLoggedIn := AUserLoggedIn;
     LProcessor.UserRoles    := AUserRoles;
@@ -576,6 +598,9 @@ begin
     LProcessor.Free;
     LEngine.Free;
     LRenderCtx.Free;
+    {$IF CompilerVersion >= 37.0}
+    LProcReq.Free;
+    {$IFEND}
   end;
 end;
 

@@ -434,6 +434,17 @@ begin
   // Helpers-demo route — drives the custom helper probes (upper, lower,
   // toJson, defined).  The :name segment is the input so the gate can verify
   // case transformation against a known value.
+  // Probe 21 — @query.* template variables via ProcessorRequest (D13+)
+  // On Delphi 13+ the engine reads @query.* from ProcessorRequest.Vars,
+  // populated from ARequest.Query.Dictionary in Horse.WebStencils.Content().
+  // On Delphi 12.2 the same vars come from WebRequest.QueryFields — both paths
+  // exercise the same template so the probe can run on either compiler.
+  THorse.Get('/query-demo',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    begin
+      THorseWebStencilsView.Render(Res, 'query-demo', nil, Req);
+    end);
+
   THorse.Get('/helpers/:name',
     procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
     var

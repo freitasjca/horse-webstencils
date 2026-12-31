@@ -335,8 +335,12 @@ echo "PASS probe 8: /sentinel renders the OnProcessorConfigure-added @hookSentin
 # or <style>, so raw `"` still breaks the JS/CSS literal).
 PAYLOAD='evil%22xss'
 HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\escapes.html" -w '%{http_code}' "$BASE/escapes?text=$PAYLOAD" | tr -d '\r')
-[[ "$HTTP_CODE" == "200" ]] \
-  || fail "probe 9 — GET /escapes?text=$PAYLOAD returned HTTP $HTTP_CODE (expected 200)"
+if [[ "$HTTP_CODE" != "200" ]]; then
+  echo "--- probe 9 response body (for diagnostics) ---"
+  cat "$OUT_WSL/escapes.html" 2>/dev/null || echo "(body file missing)"
+  echo "--- end probe 9 response body ---"
+  fail "probe 9 — GET /escapes?text=$PAYLOAD returned HTTP $HTTP_CODE (expected 200)"
+fi
 KEEP9="$HERE/last-escape-probe.html"
 cp "$OUT_WSL/escapes.html" "$KEEP9" 2>/dev/null && echo "probe 9 body saved to $KEEP9" || true
 
@@ -774,6 +778,39 @@ echo "$BODY" | grep -q 'stats-count-7' \
   || fail "probe 20 — /module-demo missing 'stats-count-7'; @stats.Count not rendered. The [WebStencilsVar('stats')] rename registration is broken (Data property not registered as 'stats', or stats.Count RTTI not resolving). Body saved to $KEEP20."
 echo "PASS probe 20: /module-demo AddModule registered @Author.Name (member name) and @stats.Count (renamed var) — both shapes resolved"
 
+# --- Probe 21 ----------------------------------------------------------------
+# @query.* variables via ProcessorRequest.Vars (D13+) / WebRequest.QueryFields (D12.2)
+#
+# GET /query-demo?search=hello&page=2
+# Template renders: search-@query.search  and  page-@query.page
+#
+# On Delphi 13+ this exercises the ProcessorRequest.Vars path added in v0.2.9.
+# On Delphi 12.2 the same query params come from WebRequest.QueryFields -- but
+# the probe is guarded D13-only because fixing the D13 path was the motivation.
+#
+# Asserts (D13 only -- SKIP on D12.2):
+#   * HTTP 200
+#   * body contains 'search-hello'  -- @query.search resolved
+#   * body contains 'page-2'        -- @query.page resolved
+if echo "$COMPILER_VER" | grep -qE 'CV 37\.|Florence'; then
+  HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\query-demo.html" -w '%{http_code}' \
+    "$BASE/query-demo?search=hello&page=2" | tr -d '\r')
+  KEEP21="$HERE/last-query-demo-probe.html"
+  cp "$OUT_WSL/query-demo.html" "$KEEP21" 2>/dev/null || true
+  [[ "$HTTP_CODE" == "200" ]] \
+    || fail "probe 21 -- GET /query-demo returned HTTP $HTTP_CODE (expected 200). Body saved to $KEEP21."
+  BODY=$(cat "$OUT_WSL/query-demo.html")
+  echo "$BODY" | grep -q 'search-hello' \
+    || fail "probe 21 -- /query-demo missing 'search-hello'; @query.search not resolved. ProcessorRequest.Vars not populated from query string. Body saved to $KEEP21."
+  echo "$BODY" | grep -q 'page-2' \
+    || fail "probe 21 -- /query-demo missing 'page-2'; @query.page not resolved. ProcessorRequest.Vars missing 'page' key. Body saved to $KEEP21."
+  echo "PASS probe 21: /query-demo @query.search and @query.page both resolved via ProcessorRequest.Vars"
+  PROBE21_VERDICT="PASS"
+else
+  echo "SKIP probe 21: @query.* via ProcessorRequest.Vars -- D13 Florence only (this is D12.2)"
+  PROBE21_VERDICT="SKIP (D12.2)"
+fi
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
@@ -798,5 +835,6 @@ echo "  probe 17 AddWhitelistClass (D13-only)        : ${PROBE17_VERDICT}"
 echo "  probe 18 AddInitVar lazy registration        : PASS"
 echo "  probe 19 concurrent output-integrity ($STRESS_N reqs, P=$STRESS_P): PASS"
 echo "  probe 20 AddModule [WebStencilsVar] registration             : PASS"
+  echo "  probe 21 @query.* via ProcessorRequest.Vars (D13-only)       : ${PROBE21_VERDICT}"
 echo "PASS"
 exit 0
