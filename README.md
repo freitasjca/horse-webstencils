@@ -413,14 +413,13 @@ convenience exposures, not capability additions.
 
 ### Error handling
 
-- **`OnError` event** — fires for every non-fatal processing error (unresolved
-  `@variable`, unhandled directive argument, etc.). Horse-webstencils installs
-  no handler, so these errors are silently included in the rendered output
-  (WebStencils emits the literal `name.prop` text and moves on). A horse-level
-  hook could collect them into a per-request list and expose via
-  `Res.Headers['X-WebStencils-Errors']` or raise if any occurred, matching
-  stricter CSP/audit requirements. Separate concern from the
-  `EWebStencilsException` fatal-error path we already wrap.
+- **`OnError` event** — implemented in v0.3.2 as `THorseWebStencilsView.OnProcessorError`
+  (a `TWebStencilsErrorEvent` class property). Assign a real instance method to surface
+  non-fatal template errors (unresolved `@variable`, etc.) to a logger or error collector.
+  Anonymous methods cannot be assigned directly (`procedure of object` constraint — see
+  delphi-pitfalls §20); use `OnProcessorConfigure` with an `AProcessor.OnError` assignment
+  for anonymous-method style.  The configure and per-call `ABeforeRender` hooks can still
+  override `LProcessor.OnError` for per-request policy.
 
 ### Internationalization
 

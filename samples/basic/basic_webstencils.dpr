@@ -1,4 +1,4 @@
-﻿program basic_webstencils;
+program basic_webstencils;
 
 {$APPTYPE CONSOLE}
 {$R *.res}
@@ -105,9 +105,40 @@ type
   end;
   {$M-}
 
+  // Error collector for probe 23 — OnProcessorError.  Accumulates the messages
+  // that TWebStencilsProcessor.AddError emits for non-fatal template errors
+  // (e.g. @nonexistent.prop) so the route can inspect them and return a sentinel.
+  // TWebStencilsErrorEvent is "procedure(Sender: TObject; const AMessage: string)
+  // of object" — Collect matches that signature exactly (pitfall §20: an
+  // anonymous method cannot be assigned here; a real instance method is required).
+  TErrorCollector = class
+  public
+    FErrors: TStringList;
+    constructor Create;
+    destructor Destroy; override;
+    procedure Collect(Sender: TObject; const AMessage: string);
+  end;
+
 
 var
   GSentinel: THookSentinel;
+
+constructor TErrorCollector.Create;
+begin
+  inherited Create;
+  FErrors := TStringList.Create;
+end;
+
+destructor TErrorCollector.Destroy;
+begin
+  FErrors.Free;
+  inherited;
+end;
+
+procedure TErrorCollector.Collect(Sender: TObject; const AMessage: string);
+begin
+  FErrors.Add(AMessage);
+end;
 
 procedure RegisterRoutes;
 begin
@@ -464,6 +495,47 @@ begin
       LPrincipal := TPrincipal.Create('probe-user', '', LRoles, LScopes, nil, True);
       SetPrincipal(Req, LPrincipal);
       THorseWebStencilsSessionView.Render(Res, 'session-demo', nil, Req);
+    end);
+
+  // Error-event probe — drives OnProcessorError class property (v0.3.2).
+  // Saves the class-level handler, installs a TErrorCollector, renders
+  // error-event.html which contains @nonexistent.prop (deliberately
+  // unresolved), then restores the previous handler.
+  //
+  // WebStencils calls AddError → FOnError when a @obj.prop name is not in
+  // DataVars and OnValue returns AHandled=False (SWebStencilsDotValNotFound,
+  // Web.Stencils.pas line 1562).  With our collector installed, the error is
+  // captured and the response body carries the sentinel:
+  //   ERROR_EVENT_FIRED_b4f9e2:<message>
+  // If no errors are collected the body reads ERROR_EVENT_NOT_FIRED.
+  //
+  // Note: OnProcessorError is a class-level (process-global) hook.  Saving
+  // and restoring around this probe is correct for sequential gate requests
+  // but NOT safe for concurrent use — a parallel request during the probe
+  // would see the collector installed as the global handler.  Gate probes
+  // are sequential, so this is fine here.
+  THorse.Get('/error-event',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LCollector:  TErrorCollector;
+      LSavedError: TWebStencilsErrorEvent;
+    begin
+      LCollector := TErrorCollector.Create;
+      try
+        LSavedError := THorseWebStencilsView.OnProcessorError;
+        THorseWebStencilsView.OnProcessorError := LCollector.Collect;
+        try
+          THorseWebStencilsView.Content('error-event');
+        finally
+          THorseWebStencilsView.OnProcessorError := LSavedError;
+        end;
+        if LCollector.FErrors.Count > 0 then
+          Res.Send('ERROR_EVENT_FIRED_b4f9e2:' + LCollector.FErrors[0])
+        else
+          Res.Send('ERROR_EVENT_NOT_FIRED');
+      finally
+        LCollector.Free;
+      end;
     end);
 
   THorse.Get('/helpers/:name',

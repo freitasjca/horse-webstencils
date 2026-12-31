@@ -834,6 +834,33 @@ echo "$BODY" | grep -q 'SESSION_AUTH_PASS_b3e7c1' \
   || fail "probe 22 -- /session-demo missing SESSION_AUTH_PASS_b3e7c1; @LoginRequired(admin) blocked the content, so either UserLoggedIn=False or UserRoles does not contain 'admin'. ExtractAuth did not propagate the principal. Body saved to $KEEP22."
 echo "PASS probe 22: /session-demo THorseWebStencilsSessionView.Render reads TPrincipal via PrincipalOf, sets UserLoggedIn+UserRoles, @LoginRequired(admin) passes"
 
+# --- Probe 23: OnProcessorError class property (v0.3.2) ----------------------
+# GET /error-event exercises THorseWebStencilsView.OnProcessorError.
+# The route saves the class-level handler, installs a TErrorCollector, renders
+# 'error-event' which contains @nonexistent.prop (deliberately unresolved),
+# then restores the previous handler.
+#
+# WebStencils fires AddError → FOnError when @obj.prop cannot be resolved
+# (SWebStencilsDotValNotFound, Web.Stencils.pas line 1562): name not in
+# DataVars, OnValue returns AHandled=False, then AddError fires.  With our
+# collector installed, the route returns:
+#   ERROR_EVENT_FIRED_b4f9e2:<message>
+# Without a handler the body would read ERROR_EVENT_NOT_FIRED.
+#
+# Asserts (both D12.2 and D13):
+#   * HTTP 200
+#   * body contains ERROR_EVENT_FIRED_b4f9e2
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\error-event.txt" -w '%{http_code}' \
+  "$BASE/error-event" | tr -d '\r')
+KEEP23="$HERE/last-error-event-probe.txt"
+cp "$OUT_WSL/error-event.txt" "$KEEP23" 2>/dev/null || true
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 23 -- GET /error-event returned HTTP $HTTP_CODE (expected 200). The route raised before returning the sentinel. Body saved to $KEEP23."
+BODY=$(cat "$OUT_WSL/error-event.txt")
+echo "$BODY" | grep -q 'ERROR_EVENT_FIRED_b4f9e2' \
+  || fail "probe 23 -- /error-event returned '$BODY'; OnProcessorError did NOT fire. Causes: (1) FOnProcessorError not wired to LProcessor.OnError in Content(); (2) @nonexistent.prop fired OnValue (AHandled=True) instead of AddError; (3) views/error-event.html not staged beside the exe. Body saved to $KEEP23."
+echo "PASS probe 23: /error-event OnProcessorError class property fired for unresolved @nonexistent.prop — TWebStencilsErrorEvent wired through Content()"
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
@@ -860,5 +887,6 @@ echo "  probe 19 concurrent output-integrity ($STRESS_N reqs, P=$STRESS_P): PASS
 echo "  probe 20 AddModule [WebStencilsVar] registration             : PASS"
   echo "  probe 21 @query.* via ProcessorRequest.Vars (D13-only)       : ${PROBE21_VERDICT}"
 echo "  probe 22 THorseWebStencilsSessionView.Render auth flow        : PASS"
+echo "  probe 23 OnProcessorError class property (v0.3.2)           : PASS"
 echo "PASS"
 exit 0

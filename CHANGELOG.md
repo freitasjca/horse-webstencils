@@ -3,6 +3,25 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.2] - 2026-12-31
+
+### Added
+
+- **`THorseWebStencilsView.OnProcessorError: TWebStencilsErrorEvent`** — class
+  property that wires a handler for non-fatal template processing errors
+  (unresolved `@variable`, unhandled directive argument, etc.).  Previously
+  such errors were silently rendered as the literal unresolved name; now
+  callers can assign an instance method to log or collect them.  Wired in
+  `Content()` before the `OnProcessorConfigure` hook and `ABeforeRender`, so
+  either can override per-request.  Anonymous methods cannot be assigned
+  directly (Delphi `procedure of object` constraint — see delphi-pitfalls §20).
+- **Probe 23** in the HTTP gate — runtime validation of `OnProcessorError`:
+  `GET /error-event` renders `error-event.html` (contains `@nonexistent.prop`)
+  with a `TErrorCollector` installed as the class-level handler; response body
+  carries `ERROR_EVENT_FIRED_b4f9e2:…` on BOTH Delphi 13 Florence (23/23 PASS)
+  and Delphi 12.2 Athens (20 PASS + 3 SKIP).  Also added `error-event.html` to
+  `samples/basic/views/`.
+
 ## [0.3.1] - 2026-12-31
 
 ### Added

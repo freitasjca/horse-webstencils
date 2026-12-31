@@ -745,7 +745,7 @@ rows were initially from Embarcadero release notes; they are now
 **RUNTIME-VALIDATED** via horse-webstencils gate probes run against a Delphi 13
 Florence Win32 install (CV 37.0): AddLookupVar (probe 16, 2026-12-17),
 AddWhitelistClass (probe 17, 2026-12-17), @query.* via ProcessorRequest (probe
-21, 2026-12-31). D13 gate: 22/22 PASS (2026-12-31).
+21, 2026-12-31). D13 gate: 23/23 PASS (2026-12-31).
 
 ---
 
@@ -852,19 +852,101 @@ end.
 
 ### Validation status
 
-UNVALIDATED — no live gate for the session adapter exists yet.  The unit
-compiles when horse-session is on the search path (compile-validated with
-horse-session `src/` alongside the `.dpr`), and the `ExtractAuth` logic is a
-direct delegation to `PrincipalOf`/`TPrincipal.IsAuthenticated`/`Roles`, but
-probe coverage (a route that sets up a session, renders with
-`THorseWebStencilsSessionView`, and asserts the template sees `UserLoggedIn`
-correctly) has not been run.
+**RUNTIME-VALIDATED** (probe 22, 2026-12-31) on **Delphi 13 Florence Win32
+AND Delphi 12.2 Athens Win32** — `/session-demo` route creates a
+`TPrincipal(IsAuthenticated=True, Roles=['admin'])`, calls `SetPrincipal`,
+renders with `THorseWebStencilsSessionView.Render`; template guards
+`SESSION_AUTH_PASS_b3e7c1` with `@LoginRequired(admin)`; body contains sentinel
+on both compilers. D13 gate: 23/23 PASS (2026-12-31). D12.2 gate: 20 PASS + 3
+SKIP (2026-12-31).
+
+---
+
+## 18  `OnProcessorError` — class-level non-fatal error handler (v0.3.2)
+
+```pascal
+class property OnProcessorError: TWebStencilsErrorEvent
+  read  FOnProcessorError
+  write FOnProcessorError;
+```
+
+`TWebStencilsErrorEvent = procedure(Sender: TObject; const AMessage: string) of object`
+
+Wires a process-wide handler for non-fatal template processing errors —
+unresolved `@variable`, unresolved directive argument, etc.  When `nil`
+(the default), WebStencils silently inserts the literal unresolved name
+into the rendered output.
+
+### Fire path
+
+1. Template evaluates `@nonexistent.prop`
+2. `nonexistent` is not in `DataVars` → `GetOtherValue` path
+3. Our `DoOnValue` returns `AHandled := False`
+4. WebStencils calls `AddError(SWebStencilsDotValNotFound, [APropName, AObjectName])`
+5. `AddError` calls `FOnError(Self, AMessage)` on the per-request processor
+6. If `FOnError` is nil, falls through to `TWebStencilsEngine.AddError`
+
+Same fire path applies to unresolved directive arguments and other non-fatal
+parse errors; the caller sees `AMessage` with the error text.
+
+### Assignment constraint — pitfall §20
+
+`TWebStencilsErrorEvent` is a `procedure … of object` type.  It **cannot**
+accept an anonymous method (pitfall §20: E2010 Incompatible types).  Assign
+a real instance method:
+
+```pascal
+// WRONG — E2010
+THorseWebStencilsView.OnProcessorError :=
+  procedure(Sender: TObject; const AMessage: string)
+  begin
+    Log(AMessage);  // anonymous method: does not compile
+  end;
+
+// RIGHT — instance method on a persistent object
+procedure TMyApp.OnStencilsError(Sender: TObject; const AMessage: string);
+begin
+  FErrorLog.Add(AMessage);
+end;
+
+// At startup:
+THorseWebStencilsView.OnProcessorError := FMyApp.OnStencilsError;
+```
+
+For anonymous-method style, use `OnProcessorConfigure` and assign directly
+to `AProcessor.OnError` from inside the closure — that field accepts a
+`TWebStencilsErrorEvent` reference, same constraint applies, but you can
+close over a per-request collector there.
+
+### Ordering
+
+`OnProcessorError` is wired to the per-request processor in `Content()` BEFORE
+`OnProcessorConfigure` and `ABeforeRender`.  Either hook can override
+`LProcessor.OnError` per-request, taking precedence over the class-level handler.
+
+### Thread safety
+
+`OnProcessorError` is a class-level (process-global) `class var`.  Saving and
+restoring around a single sequential request is safe; concurrent requests that
+write to it simultaneously race.  The gate probe uses save/restore precisely
+because it modifies a global hook during the probe.
+
+### Validation status
+
+**RUNTIME-VALIDATED** (probe 23, 2026-12-31) on **Delphi 13 Florence Win32
+AND Delphi 12.2 Athens Win32** — `/error-event` route creates a
+`TErrorCollector`, saves/sets/restores the class-level hook, renders
+`error-event.html` which contains `@nonexistent.prop` (deliberately unresolved).
+`WebStencils` fires `AddError → FOnError` via `SWebStencilsDotValNotFound`
+(Web.Stencils.pas line 1562). Collector fires, response body contains
+`ERROR_EVENT_FIRED_b4f9e2:…`. D13 gate: 23/23 PASS (2026-12-31). D12.2 gate:
+20 PASS + 3 SKIP (2026-12-31). Both compilers: probe 23 PASS.
 
 ---
 
 ## Validation status
 
-Thirteen validation gates passed so far:
+Fourteen validation gates passed so far:
 1. **Source audit of `Web.Stencils.pas`** (Copyright 1995-2024, from the user's local 12.2 install at `/mnt/c/Program Files (x86)/Embarcadero/Studio/23.0/source/internet/`) on 2026-12-11 — promoted API-fact sections from UNVALIDATED to **SOURCE-VALIDATED**.
 2. **First clean compile of horse-webstencils' `Horse.WebStencils.pas` on Delphi 12.2 Win32** on 2026-12-11 — the user's `dcc32` accepted every API-fact claim listed below as valid against their installation. API-fact sections promote to **COMPILE-VALIDATED**.
 3. **First green run of `tests/run-http-gate.sh` (probes 1–3) against `basic_webstencils.exe` on Delphi 12.2 Win32** on 2026-12-11 — `@LayoutPage` resolution through our `OnFile`, `@AddVar` + RTTI property interpolation, and `@variable` HTML-entity escaping all confirmed. The escape direction is the OPPOSITE of what the source grep suggested — mechanism not re-audited, but behaviour is fact.
@@ -882,6 +964,8 @@ Thirteen validation gates passed so far:
 
 9. **ABeforeRender per-call hook probe (15) green on BOTH Delphi 12.2 Win32 AND Delphi 13 Florence Win32, 2026-12-17 #2** — `GET /before-render?tag=BR_f33dface` passes an inline anonymous procedure as the trailing `ABeforeRender` param on `Render`; the closure captures a route-local `TBeforeRenderMarker` and calls `AProcessor.AddVar('br', LMarker, False)`. Body contains both `BR_f33dface` (per-call hook fired) AND `HOOK_ACTIVE_c0ffee` (class-level `OnProcessorConfigure` still fires — both hooks are sequential, neither replaces the other). Reused `THorseWebStencilsConfigureProc` for both slots (same `reference to procedure(const AProcessor: TWebStencilsProcessor)` signature). Confirmed on both toolchains via each run's `GET /version` self-ID (`CV 36.0` on D12.2, `CV 37.0` on D13). No `{$IF CompilerVersion}` guard needed — identical API and behaviour.
 8. **Full 14/14 gate green on Delphi 13 Florence Win32, 2026-12-17** — confirmed by compiler self-identification: `GET /version` returned `Delphi 13 Florence (CV 37.0)`. The same run confirmed auth (probes 4–6 via D13's `EWebNotAuthenticated`/`EWebNotAuthorized`), layout-composition (probe 12), helpers (probe 13), and the sample's /type-dispatch route (probe 14) all pass on Florence. D12.2 run from the same session returned `Delphi 12.x Athens (CV 36.0)` — both toolchains now self-document every gate run. **Note (corrected 2026-12-18):** probe 14's outputs `count:42`, `2000`, `active:True` come from WebStencils' native `TValue.ToString(FormatSettings)` path, not our `DoOnValue` — see corrected item 7 above. The probe still validates end-to-end rendering of the sample, just not the specific dispatcher we initially thought.
+
+14. **`OnProcessorError` class property (probe 23) green on BOTH Delphi 13 Florence Win32 AND Delphi 12.2 Athens Win32, 2026-12-31** — `GET /error-event` saves the class-level `OnProcessorError`, installs a `TErrorCollector` (instance method satisfies `TWebStencilsErrorEvent = procedure of object` — pitfall §20: anonymous methods cannot be assigned), renders `error-event.html` with `@nonexistent.prop`, then restores the previous handler. `WebStencils` calls `AddError → FOnError` via `SWebStencilsDotValNotFound` (Web.Stencils.pas line 1562). Response body: `ERROR_EVENT_FIRED_b4f9e2:…`. Proves the class-level `FOnProcessorError` is wired to `LProcessor.OnError` in `Content()`. Ordering confirmed: `OnProcessorError` fires first; `OnProcessorConfigure` and `ABeforeRender` can override per-request. D13 gate: 23/23 PASS. D12.2 gate: 20 PASS + 3 SKIP (probes 16, 17, 21 D13-only). Both compilers: probe 23 PASS. Shipped as v0.3.2.
 
 Still UNVALIDATED: §13 debugging checklist. §10 thread-safety has a smoke test but not a sustained concurrency profile.
 
@@ -911,4 +995,5 @@ Still UNVALIDATED: §13 debugging checklist. §10 thread-safety has a smoke test
 | 14 | `OnValue` RTTI type-dispatch via `TWebStencilsRenderContext` (clean-room — DMVCF is reference only) | **COMPILE-VALIDATED ONLY** (corrected 2026-12-18) — code compiles and TValueToString's per-kind dispatch is syntactically sound, but probe 14 does NOT exercise it. WebStencils' native `GetObjectProperty` resolves AddVar'd objects via `TValue.ToString(FormatSettings)` before OnValue fires; the native output for `tkInteger`, `tkFloat/TDate`, `tkEnumeration/Boolean` is identical to our TValueToString output, so probe 14 cannot distinguish paths. Any real validation of DoOnValue would require a template referencing a name NOT passed through AViewData. Published properties being RTTI-accessible without `{$M+}` IS correct (that's a Delphi RTTI fact), but probe 14 doesn't actually exercise our access path. |
 | 15 | `TBindingMethodsFactory.RegisterMethod` API + neutral `upper` example (clean-room — helper set is a horse-webstencils design decision, do not copy DMVCF names/bodies) | **RUNTIME-VALIDATED** (probe 13, 2026-12-16) — `upper`, `lower`, `trim`, `toJson`, `defined` registered in `Horse.WebStencils.Helpers.pas`. `@(helper(var))` works; `@if helper(var)` does NOT invoke helpers. `toJson` requires `published` properties + camelCase key names; output is HTML-escaped |
 | 16 | Official-sources URLs + 12.2 vs 13 feature matrix | URLs **VALIDATED** reachable 2026-12; 12.2 rows **SOURCE-VALIDATED** by audit; 13-only rows **RUNTIME-VALIDATED** via D13 Florence gate probes 16/17/21 (2026-12-17 and 2026-12-31) |
-| 17 | `Horse.WebStencils.Session` companion unit — `THorseWebStencilsSessionView`, `ExtractAuth`, horse-session peer dep | **RUNTIME-VALIDATED** (probe 22, 2026-12-31) on **Delphi 13 Florence Win32 AND Delphi 12.2 Athens Win32** — `/session-demo` route creates `TPrincipal(IsAuthenticated=True, Roles=['admin'])`, calls `SetPrincipal`, renders via `THorseWebStencilsSessionView.Render`; template guards `SESSION_AUTH_PASS_b3e7c1` with `@LoginRequired(admin)`; body contains sentinel on both compilers. D13 gate: 22/22 PASS (2026-12-31). D12.2 gate: 19 PASS + 3 SKIP (2026-12-31). |
+| 17 | `Horse.WebStencils.Session` companion unit — `THorseWebStencilsSessionView`, `ExtractAuth`, horse-session peer dep | **RUNTIME-VALIDATED** (probe 22, 2026-12-31) on **Delphi 13 Florence Win32 AND Delphi 12.2 Athens Win32** — `/session-demo` route creates `TPrincipal(IsAuthenticated=True, Roles=['admin'])`, calls `SetPrincipal`, renders via `THorseWebStencilsSessionView.Render`; template guards `SESSION_AUTH_PASS_b3e7c1` with `@LoginRequired(admin)`; body contains sentinel on both compilers. D13 gate: 23/23 PASS (2026-12-31). D12.2 gate: 20 PASS + 3 SKIP (2026-12-31). |
+| 18 | `THorseWebStencilsView.OnProcessorError: TWebStencilsErrorEvent` class property — wires a process-wide handler for non-fatal template errors (unresolved `@variable`, directive argument, etc.). Fire path: `AddError → FOnError` via `SWebStencilsDotValNotFound` (Web.Stencils.pas line 1562) when `@obj.prop` is not in DataVars and OnValue returns AHandled=False. `TWebStencilsErrorEvent = procedure of object` — cannot accept anonymous methods (pitfall §20). Wired BEFORE `OnProcessorConfigure` and `ABeforeRender`; either hook can override per-request. | **RUNTIME-VALIDATED** (probe 23, 2026-12-31) on **BOTH Delphi 13 Florence Win32 AND Delphi 12.2 Athens Win32** — `GET /error-event` saves/sets/restores `OnProcessorError`, renders `error-event.html` with `@nonexistent.prop`; response body contains `ERROR_EVENT_FIRED_b4f9e2:…` on both compilers. D13 gate: 23/23 PASS. D12.2 gate: 20 PASS + 3 SKIP (2026-12-31). Shipped as v0.3.2. |

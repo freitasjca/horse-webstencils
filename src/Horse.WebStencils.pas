@@ -31,13 +31,13 @@ unit Horse.WebStencils;
 //
 //  Per-request customisation (helpers, extra vars, event overrides):
 //    Set the class-wide OnProcessorConfigure hook once; it is invoked on every
-//    processor after the engine has been attached and OnFile set, BEFORE
-//    Content is called.  Use it to:
+//    processor after the engine has been attached, OnFile, OnValue and
+//    OnProcessorError have been wired, BEFORE Content is called.  Use it to:
 //      * register custom helper methods globally
 //        (see delphi-webstencils skill section 15 - note the double-checked
 //        lock discipline there; TBindingMethodsFactory is a global registry)
 //      * add per-request AddVar objects
-//      * override OnValue / OnFile / OnError
+//      * override OnValue / OnFile / OnError for this processor
 //      * mutate LanguageId, DataVarDuplicates, DefaultFileExt
 //
 //  Per-call customisation (route-specific mutation):
@@ -102,6 +102,7 @@ type
     class var FViewPath:               string;
     class var FDefaultExtension:       string;
     class var FOnProcessorConfigure:   THorseWebStencilsConfigureProc;
+    class var FOnProcessorError:       TWebStencilsErrorEvent;
     class var FUnauthorizedViewName:   string;
     class var FInstance:               THorseWebStencilsView;
     class procedure SetViewPath(const AValue: string); static;
@@ -127,6 +128,26 @@ type
     class property OnProcessorConfigure: THorseWebStencilsConfigureProc
       read  FOnProcessorConfigure
       write FOnProcessorConfigure;
+
+    // Class-wide handler for non-fatal template processing errors —
+    // unresolved @variable, unresolved directive argument, etc.
+    // When nil (the default) errors are silently inserted into the rendered
+    // output as the literal unresolved name.  Assign to surface them:
+    //
+    //   THorseWebStencilsView.OnProcessorError := FMyApp.OnStencilsError;
+    //
+    // TWebStencilsErrorEvent is "procedure(Sender: TObject; AMessage: string)
+    // of object" — assign a real instance method (not an anonymous method;
+    // see delphi-pitfalls §20).  For anonymous-method style, use the
+    // OnProcessorConfigure hook and assign directly to AProcessor.OnError
+    // from within the closure.
+    //
+    // Fires BEFORE the class-level OnProcessorConfigure and per-call
+    // ABeforeRender hooks, so either can override LProcessor.OnError for a
+    // per-request policy.  Fires on whatever thread Content() runs on.
+    class property OnProcessorError: TWebStencilsErrorEvent
+      read  FOnProcessorError
+      write FOnProcessorError;
 
     // Template name rendered when @LoginRequired triggers.  Default: 'unauthorized'.
     // If the file exists (resolved against ViewPath + DefaultExtension), Render
@@ -525,6 +546,8 @@ begin
     LProcessor.InputFileName := LViewFile;
     LProcessor.OnFile        := FInstance.DoOnFile;  // processor OnFile takes priority over engine
     LProcessor.OnValue       := LRenderCtx.DoOnValue;
+    if Assigned(FOnProcessorError) then
+      LProcessor.OnError     := FOnProcessorError;
 
     {$IF CompilerVersion < 37.0}
     if ARequest <> nil then
