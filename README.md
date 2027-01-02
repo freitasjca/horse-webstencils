@@ -156,10 +156,17 @@ class function Content(
   const AViewData:     TDictionary<string, TObject> = nil;
   const ARequest:      THorseRequest                = nil;
   const AUserLoggedIn: Boolean                      = False;
-  const AUserRoles:    string                       = ''): string;
+  const AUserRoles:    string                       = '';
+  const ABeforeRender: THorseWebStencilsConfigureProc = nil): string;
 ```
 
-Renders the named view and returns the HTML as a string. Raises `EHorseException` (HTTP 500) when the template file is not found, when the resolved path escapes `ViewPath`, or when WebStencils reports a template error. Re-raises `EWebStencilsLoginRequired` unchanged so you can redirect to a login page.
+Renders the named view and returns the HTML as a string. Every failure is an `EHorseException`; check `E.Status`:
+
+| Status | Cause |
+|---|---|
+| 401 | `@LoginRequired` and the user is not logged in |
+| 403 | `@LoginRequired(role)` and the logged-in user lacks the role (401 before v0.3.4) |
+| 500 | template or include not found, path escapes `ViewPath`, or a WebStencils template error |
 
 `AUserLoggedIn` and `AUserRoles` populate the processor's `UserLoggedIn` and `UserRoles` properties, which the `@LoginRequired` and `@LoginRequired(role)` directives consult.
 
@@ -172,10 +179,28 @@ class procedure Render(
   const AViewData:     TDictionary<string, TObject> = nil;
   const ARequest:      THorseRequest                = nil;
   const AUserLoggedIn: Boolean                      = False;
-  const AUserRoles:    string                       = '');
+  const AUserRoles:    string                       = '';
+  const ABeforeRender: THorseWebStencilsConfigureProc = nil);
 ```
 
-Calls `Content` and writes the result to `AResponse` with `Content-Type: text/html`. Equivalent to `Res.ContentType('text/html').Send(Content(...))`.
+Calls `Content` and sends the result as `text/html; charset=utf-8`.
+
+On a 401 or 403 it first tries to render `UnauthorizedViewName` with that status. If that template does not exist, the `EHorseException` propagates and Horse sends its JSON error body.
+
+### Other `THorseWebStencilsView` members
+
+| Member | Purpose |
+|---|---|
+| `UnauthorizedViewName` | Template sent with a 401 or 403. Default `'unauthorized'`; set to `''` to disable |
+| `OnProcessorError` | Handler for non-fatal template errors such as an unresolved `@variable`. Must be an object method, not an anonymous method |
+| `DuplicateBehavior` | What a second `AddVar` with the same name does: `ddIgnore` (default), `ddReplace` or `ddError` |
+| `HasVar` | Whether a name is already registered on a processor |
+| `AddInitVar` | Registers an object that is only created when the template first reads it |
+| `AddModule` | Registers every member marked `[WebStencilsVar]` |
+| `AddLookupVar` | Resolves `@name.prop` through a function (Delphi 13) |
+| `AddWhitelistClass`, `AddWhitelistType`, `AddWhitelistObject` | Limits which members templates can read; call once at startup (Delphi 13) |
+
+`HasVar`, `AddInitVar`, `AddModule` and `AddLookupVar` take the processor, so call them from `ABeforeRender` or `OnProcessorConfigure`.
 
 ### `THorseWebStencilsSessionView` — horse-session adapter
 
@@ -196,7 +221,7 @@ THorseWebStencilsSessionView.Render(Res, 'dashboard', nil, Req);
 
 If `PrincipalOf(Req)` returns `nil` or the principal is not authenticated, the render proceeds with `UserLoggedIn=False` and `UserRoles=''` — the same behaviour as the explicit form for anonymous requests.
 
-**Peer dependency**: horse-session `>= 0.1.0-alpha.4` must be on the project search path. It is not declared in `boss.json` so `Horse.WebStencils.pas` itself gains no new dependency. The companion unit only links into a binary when explicitly `uses`'d.
+**Peer dependency**: this unit needs horse-session `>= 0.1.0-alpha.4`. It is deliberately not in `boss.json`, because horse-session brings in the CrossSocket provider and most users of this package don't need either. Install it yourself if you use this unit:
 
 ```
 boss install github.com/freitasjca/horse-session
@@ -208,7 +233,11 @@ Objects in `AViewData` are bound with `AddVar(..., Owned=False)`. The processor 
 
 ### Path traversal
 
-`Content` resolves `AViewName` against `ViewPath` and refuses any resolved path that escapes it (via `..` segments or an absolute path outside `ViewPath`). The refusal is an `EHorseException` with status 500 and the message `WebStencils view path escapes ViewPath: <input>`. The same containment check applies to `@Import` and `@LayoutPage` file lookups.
+`Content` resolves `AViewName` against `ViewPath` and refuses any resolved path that escapes it (via `..` segments or an absolute path outside `ViewPath`). The refusal is an `EHorseException` with status 500 and the message `WebStencils view path escapes ViewPath: <input>`. The same check applies to `@Import`, `@LayoutPage` and `@AddPage`, with the message `WebStencils include path escapes ViewPath: <input>`.
+
+> **Fixed in v0.3.4.** Earlier versions did not enforce this for includes: an escaping name was handed to WebStencils' own loader, which opened it. Upgrade if any template takes an include name from a variable, as in `@Import @(query.page)`.
+
+Even with the check, avoid include names that come from request data: a visitor could still pick any file under `ViewPath`. If you assign your own `OnFile` handler, containment is yours to enforce; always set `AHandled := True` or raise.
 
 ## Template syntax
 
@@ -248,39 +277,33 @@ Set `ViewPath` to the `views/` root. Relative `@Import` and `@LayoutPage` names 
 
 ## `@LoginRequired`
 
-`@LoginRequired` raises when `UserLoggedIn=False`; `@LoginRequired(rolename)` additionally raises when the role is not present in `UserRoles` (comma-separated). `THorseWebStencilsView.Content` re-raises the auth exception unchanged so your route handler can redirect.
+`@LoginRequired` fails when `UserLoggedIn=False`. `@LoginRequired(rolename)` also fails when the role is not in `UserRoles` (comma-separated). Both surface as an `EHorseException` with status 401 (not logged in) or 403 (wrong role), on Delphi 12.2 and 13 alike. You don't need to catch the WebStencils exception classes.
 
-The exception class differs by compiler version:
-
-| Version | Exception class | Unit |
-|---|---|---|
-| Delphi 12.2 (CV 36.x) | `EWebStencilsLoginRequired` | `Web.Stencils` |
-| Delphi 13+ (CV ≥ 37.0) | `EWebNotAuthenticated` (not logged in) or `EWebNotAuthorized` (wrong role) | `Web.HTTPApp` |
-
-Portable redirect handler:
+`Render` handles these for you by sending the `UnauthorizedViewName` template. To redirect to a login page instead, call `Content` so that template is not sent first:
 
 ```pascal
 uses
-  {$IF CompilerVersion >= 37.0}
-  Web.HTTPApp,   // EWebSecurity
-  {$ELSE}
-  Web.Stencils,  // EWebStencilsLoginRequired
-  {$IFEND}
-  ...;
+  Horse.Commons,     // THTTPStatus
+  Horse.Exception;   // EHorseException
 
-try
-  THorseWebStencilsView.Render(
-    Res, 'admin', LViewData, Req,
-    {AUserLoggedIn=}SessionIsLoggedIn,
-    {AUserRoles=}   SessionRoles);
-except
-  {$IF CompilerVersion >= 37.0}
-  on E: EWebSecurity do          // EWebNotAuthenticated or EWebNotAuthorized
-    Res.RedirectTo('/login');
-  {$ELSE}
-  on E: EWebStencilsLoginRequired do
-    Res.RedirectTo('/login');
-  {$IFEND}
+var
+  LHtml: string;
+begin
+  try
+    LHtml := THorseWebStencilsView.Content(
+      'admin', LViewData, Req,
+      {AUserLoggedIn=}SessionIsLoggedIn,
+      {AUserRoles=}   SessionRoles);
+  except
+    on E: EHorseException do
+    begin
+      if E.Status <> THTTPStatus.Unauthorized then
+        raise;                       // 403, 500: not a login problem
+      Res.RedirectTo('/login');
+      Exit;
+    end;
+  end;
+  Res.ContentType('text/html; charset=utf-8').Send(LHtml);
 end;
 ```
 
@@ -325,13 +348,13 @@ including the `libsqlite3-dev` requirement for FireDAC SQLite on Linux).
 
 ## Live HTTP gate
 
-`tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with twenty-one probes:
+`tests/run-http-gate.sh` is a bash script that launches the compiled sample and curls it with 26 probes:
 
 1. `@LayoutPage` resolves through the engine's `OnFile` handler
 2. `@AddVar` + RTTI property interpolation
 3. HTML-entity escape of `@variable` output
-4. `@LoginRequired` raises when `UserLoggedIn=False`
-5. `@LoginRequired(role)` raises on role mismatch
+4. `@LoginRequired` answers 401 when `UserLoggedIn=False`
+5. `@LoginRequired(role)` answers 403 on role mismatch
 6. `@LoginRequired(role)` passes on role match
 7. `ResolveViewFile` refuses a `../`-style traversal
 8. `OnProcessorConfigure` hook fires per request
@@ -348,6 +371,11 @@ including the `libsqlite3-dev` requirement for FireDAC SQLite on Linux).
 19. Concurrent output-integrity stress — 500 requests at P=50 to `/person/stressN` routes; each response body verified to contain the correct per-request email. Proves no cross-request engine contamination under sustained parallel load.
 20. `AddModule` reflective `[WebStencilsVar]` registration — `/module-demo` route calls `THorseWebStencilsView.AddModule(AProcessor, LBundle)`; member-name path (`Author: TPerson` bare attr → sentinel `MODULE_PERSON_a9f3`) and renamed-var path (`Data: TStats` with `[WebStencilsVar('stats')]` → sentinel `stats-count-7`). Works on both D12.2 and D13.
 21. `@query.*` variables via `ProcessorRequest` — `/query-demo?search=hello&page=2`; body must contain `search-hello` and `page-2`. Delphi 13 Florence only (probe SKIPs cleanly on D12.2, which uses `WebRequest.QueryFields` automatically).
+22. `THorseWebStencilsSessionView` reads the horse-session principal
+23. `OnProcessorError` fires for an unresolved `@variable`
+24. `HasVar` before and after `AddVar`
+25. `DuplicateBehavior = ddReplace` lets the second `AddVar` win
+26. `@Import` renders a file inside `ViewPath` and refuses one outside it
 
 Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the script uses `curl.exe` so it works regardless of WSL2 networking mode.
 
@@ -357,9 +385,14 @@ Run from a WSL shell against the Windows-built `basic_webstencils.exe`; the scri
 |---|---|
 | Compiles on Delphi 12.2 Win32 | ✅ Verified |
 | Compiles on Delphi 13 Florence Win32 | ✅ Verified |
-| 22-probe live HTTP gate (12.2 Win32) | ✅ 19 PASS + 3 SKIP (2026-12-31) — probes 16, 17, 21 are D13-only |
-| 22-probe live HTTP gate (13 Florence Win32) | ✅ 22/22 PASS (2026-12-31) — probe 22 THorseWebStencilsSessionView auth flow |
-| In-process unit tests (13 cases, DUnitX) | ✅ 13/13 PASS D12.2 Win32 + D13 Win32 (2026-12-30) |
+| Live HTTP gate, v0.3.3 (12.2 Win32) | ✅ 22 PASS + 3 SKIP of 25 (2026-12-31) — probes 16, 17, 21 are D13-only |
+| Live HTTP gate, v0.3.3 (13 Florence Win32) | ✅ 25/25 PASS (2026-12-31) |
+| v0.3.3 as published | ❌ Does not compile (duplicate `System.TypInfo`). The v0.3.3 gate results above came from a build made before the tagged source. Use v0.3.4 |
+| Live HTTP gate, v0.3.4 (12.2 Win32) | ✅ 23 PASS + 3 SKIP of 26 (2027-01-02) — probes 16, 17, 21 are D13-only |
+| Live HTTP gate, v0.3.4 (13 Florence Win32) | ✅ 26/26 PASS (2027-01-02) |
+| In-process unit tests, v0.3.3 (DUnitX) | ✅ 13/13 PASS D12.2 Win32 + D13 Win32 (2026-12-30) |
+| In-process unit tests, v0.3.4 (DUnitX) | ✅ 18/18 PASS D12.2 Win32 + D13 Win32 (2027-01-02) |
+| Win64 and Linux64 | Neither suite has been run on these targets |
 | Thread safety under sustained concurrent load | ✅ Probe 19: 500 concurrent requests, P=50, all correct per-request output (2026-12-30) |
 
 ## Roadmap
@@ -391,37 +424,6 @@ Items planned but not yet implemented. See [CHANGELOG.md](CHANGELOG.md) for ship
   the rich-OnValue item above since it would delegate to the same
   type-switch.
 
-### Delphi 13 whitelist — additional overloads
-
-- **`PTypeInfo` and `TObject` whitelist Configure overloads** — implemented in
-  v0.3.3 as `THorseWebStencilsView.AddWhitelistType(PTypeInfo, ...)` and
-  `THorseWebStencilsView.AddWhitelistObject(TObject, ...)`.  Both are Delphi 13
-  Florence only (`{$IF CompilerVersion >= 37.0}`), identical nil-guard pattern
-  as `AddWhitelistClass`.
-
-### Variable registration
-
-These Web.Stencils APIs exist on Delphi 12.2+ but have no horse-webstencils
-wrapper. Users can reach them via the `ABeforeRender` closure, so these are
-convenience exposures, not capability additions.
-
-- **`HasVar(AName: string): Boolean`** — implemented in v0.3.3 as
-  `THorseWebStencilsView.HasVar(AProcessor, AName)`.  Returns `True` if the
-  name is registered on the processor or its linked engine.  Returns `False`
-  when `AProcessor` is nil.  Useful for middleware that wants to conditionally
-  bind only if the name is free, or to guard against `ddError` raising on a
-  duplicate.
-
-### Error handling
-
-- **`OnError` event** — implemented in v0.3.2 as `THorseWebStencilsView.OnProcessorError`
-  (a `TWebStencilsErrorEvent` class property). Assign a real instance method to surface
-  non-fatal template errors (unresolved `@variable`, etc.) to a logger or error collector.
-  Anonymous methods cannot be assigned directly (`procedure of object` constraint — see
-  delphi-pitfalls §20); use `OnProcessorConfigure` with an `AProcessor.OnError` assignment
-  for anonymous-method style.  The configure and per-call `ABeforeRender` hooks can still
-  override `LProcessor.OnError` for per-request policy.
-
 ### Internationalization
 
 - **`OnLanguage` event + `LanguageId: Integer` property** — WebStencils' i18n
@@ -433,13 +435,6 @@ convenience exposures, not capability additions.
   hook, enabling `Accept-Language`-driven template resource lookup.
 
 ### Configuration knobs
-
-- **`DataVarDuplicates`** — implemented in v0.3.3 as
-  `THorseWebStencilsView.DuplicateBehavior: TWebStencilsDataVarDuplicates`
-  (class property, applied to every per-request processor in `Content()`).
-  Valid values: `ddIgnore` (default), `ddReplace`, `ddError`.  Set once at
-  app startup.  Useful when `OnProcessorConfigure` + `ABeforeRender` both
-  register the same name and you need explicit control over which wins.
 
 - **Per-processor `DefaultFileExt` override** — the class-level
   `THorseWebStencilsView.DefaultExtension` is applied globally via the engine.

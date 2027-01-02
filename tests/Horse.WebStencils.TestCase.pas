@@ -53,6 +53,10 @@ type
 
     procedure WriteTemplate(const AName, AContent: string);
     function  MakeViewData(const AKey: string; AObj: TObject): TDictionary<string, TObject>;
+    procedure AssertContentFails(const AViewName: string;
+      const AViewData: TDictionary<string, TObject>; const ALoggedIn: Boolean;
+      const ARoles: string; const AStatus: THTTPStatus; const AErrorPart: string);
+    procedure CheckIncludeEscapeRefused(const ADirective: string);
   public
     [SetUp]
     procedure SetUp;
@@ -85,9 +89,21 @@ type
     [Test]
     procedure TestContent_LoginRequired_LoggedIn_Renders;
     [Test]
-    procedure TestContent_LoginRequired_WrongRole_Raises401;
+    procedure TestContent_LoginRequired_WrongRole_Raises403;
     [Test]
     procedure TestContent_LoginRequired_CorrectRole_Renders;
+
+    // ── Include containment ───────────────────────────────────────────────────
+    [Test]
+    procedure TestInclude_InsideViewPath_Renders;
+    [Test]
+    procedure TestInclude_Import_Escape_Refused;
+    [Test]
+    procedure TestInclude_LayoutPage_Escape_Refused;
+    [Test]
+    procedure TestInclude_AddPage_Escape_Refused;
+    [Test]
+    procedure TestInclude_Missing_Raises500;
 
     // ── Hooks ─────────────────────────────────────────────────────────────────
     [Test]
@@ -141,6 +157,37 @@ function THorseWebStencilsTests.MakeViewData(const AKey: string;
 begin
   Result := TDictionary<string, TObject>.Create;
   Result.Add(AKey, AObj);
+end;
+
+// Content must raise EHorseException with the given status and error text.
+// EHorseException keeps its text in Error, not Message.
+procedure THorseWebStencilsTests.AssertContentFails(const AViewName: string;
+  const AViewData: TDictionary<string, TObject>; const ALoggedIn: Boolean;
+  const ARoles: string; const AStatus: THTTPStatus; const AErrorPart: string);
+var
+  LRaised: Boolean;
+  LStatus: Integer;
+  LError:  string;
+  LHTML:   string;
+begin
+  LRaised := False;
+  LStatus := 0;
+  LError  := '';
+  LHTML   := '';
+  try
+    LHTML := THorseWebStencilsView.Content(
+      AViewName, AViewData, nil, ALoggedIn, ARoles);
+  except
+    on E: EHorseException do
+    begin
+      LRaised := True;
+      LStatus := Ord(E.Status());
+      LError  := E.Error();
+    end;
+  end;
+  Assert.IsTrue(LRaised, 'Expected EHorseException but Content returned: ' + LHTML);
+  Assert.AreEqual<Integer>(Ord(AStatus), LStatus, 'Wrong HTTP status; error: ' + LError);
+  Assert.Contains(LError, AErrorPart);
 end;
 
 // ── Class properties ──────────────────────────────────────────────────────────
@@ -257,15 +304,8 @@ end;
 procedure THorseWebStencilsTests.TestContent_LoginRequired_NotLoggedIn_Raises401;
 begin
   WriteTemplate('protected.html', '@LoginRequired<p>Secret content</p>');
-
-  Assert.WillRaise(
-    procedure
-    begin
-      THorseWebStencilsView.Content('protected', nil, nil, {LoggedIn=}False);
-    end,
-    EHorseException,
-    '@LoginRequired with LoggedIn=False must raise EHorseException'
-  );
+  AssertContentFails('protected', nil, {LoggedIn=}False, '',
+    THTTPStatus.Unauthorized, 'Authentication required');
 end;
 
 procedure THorseWebStencilsTests.TestContent_LoginRequired_LoggedIn_Renders;
@@ -278,19 +318,11 @@ begin
     '@LoginRequired with LoggedIn=True should render the page body');
 end;
 
-procedure THorseWebStencilsTests.TestContent_LoginRequired_WrongRole_Raises401;
+procedure THorseWebStencilsTests.TestContent_LoginRequired_WrongRole_Raises403;
 begin
   WriteTemplate('admin.html', '@LoginRequired(admin)<p>Admin panel</p>');
-
-  Assert.WillRaise(
-    procedure
-    begin
-      THorseWebStencilsView.Content(
-        'admin', nil, nil, {LoggedIn=}True, {Roles=}'editor');
-    end,
-    EHorseException,
-    '@LoginRequired(admin) with wrong role should raise EHorseException'
-  );
+  AssertContentFails('admin', nil, {LoggedIn=}True, 'editor',
+    THTTPStatus.Forbidden, 'Insufficient role');
 end;
 
 procedure THorseWebStencilsTests.TestContent_LoginRequired_CorrectRole_Renders;
@@ -302,6 +334,85 @@ begin
     'admin', nil, nil, {LoggedIn=}True, {Roles=}'admin');
   Assert.Contains(LHTML, '<p>Admin panel</p>',
     '@LoginRequired(admin) with correct role should render');
+end;
+
+// ── Include containment ───────────────────────────────────────────────────────
+// The file name comes from a variable because that is the exploitable form, and
+// because Delphi 12.2's parser does not accept a literal name starting with '..'.
+
+// ViewPath is <temp>\views; the secret sits one level above it.  Against
+// v0.3.3 this fails: Content returns the secret instead of raising.
+procedure THorseWebStencilsTests.CheckIncludeEscapeRefused(const ADirective: string);
+var
+  LItem:     TTestItem;
+  LViewData: TDictionary<string, TObject>;
+begin
+  TDirectory.CreateDirectory(TPath.Combine(FTempDir, 'views'));
+  WriteTemplate('secret.html', '<p>OUTSIDE_SECRET</p>');
+  WriteTemplate(TPath.Combine('views', 'page.html'),
+    ADirective + ' @(item.Name)' + sLineBreak + '<p>body</p>');
+  THorseWebStencilsView.ViewPath := TPath.Combine(FTempDir, 'views');
+
+  LItem := TTestItem.Create;
+  try
+    LItem.Name := '../secret.html';
+    LViewData := MakeViewData('item', LItem);
+    try
+      AssertContentFails('page', LViewData, False, '',
+        THTTPStatus.InternalServerError, 'escapes ViewPath');
+    finally
+      LViewData.Free;
+    end;
+  finally
+    LItem.Free;
+  end;
+end;
+
+procedure THorseWebStencilsTests.TestInclude_InsideViewPath_Renders;
+var
+  LItem:     TTestItem;
+  LViewData: TDictionary<string, TObject>;
+  LHTML:     string;
+begin
+  WriteTemplate('partial.html', '<p>PARTIAL_OK</p>');
+  WriteTemplate('page.html', '@Import @(item.Name)' + sLineBreak + '<p>body</p>');
+
+  LItem := TTestItem.Create;
+  try
+    LItem.Name := 'partial.html';
+    LViewData := MakeViewData('item', LItem);
+    try
+      LHTML := THorseWebStencilsView.Content('page', LViewData);
+      Assert.Contains(LHTML, 'PARTIAL_OK',
+        'An include inside ViewPath must still render');
+    finally
+      LViewData.Free;
+    end;
+  finally
+    LItem.Free;
+  end;
+end;
+
+procedure THorseWebStencilsTests.TestInclude_Import_Escape_Refused;
+begin
+  CheckIncludeEscapeRefused('@Import');
+end;
+
+procedure THorseWebStencilsTests.TestInclude_LayoutPage_Escape_Refused;
+begin
+  CheckIncludeEscapeRefused('@LayoutPage');
+end;
+
+procedure THorseWebStencilsTests.TestInclude_AddPage_Escape_Refused;
+begin
+  CheckIncludeEscapeRefused('@AddPage');
+end;
+
+procedure THorseWebStencilsTests.TestInclude_Missing_Raises500;
+begin
+  WriteTemplate('page.html', '@Import no_such_partial' + sLineBreak + '<p>body</p>');
+  AssertContentFails('page', nil, False, '',
+    THTTPStatus.InternalServerError, 'include not found');
 end;
 
 // ── Hooks ─────────────────────────────────────────────────────────────────────

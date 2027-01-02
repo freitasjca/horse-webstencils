@@ -313,7 +313,19 @@ LProcessor.OnFile :=
   end;
 ```
 
-If `AHandled` stays `False`, WebStencils uses its default file loader (which respects `PathTemplate`).
+**⚠️ `AHandled = False` is not a refusal.** WebStencils then runs
+`DoFile(QualifyFileName(name))`, which joins the name to `Engine.RootDirectory`
+and opens it with no containment check. A handler that spots `../` and just
+exits has blocked nothing. Raise instead. Include names can be dynamic
+(`@Import @(query.page)`) on both 12.2 (`ParseFileName`) and 13 (`ParseValue`),
+so this is reachable from request data. `@Import`, `@LayoutPage` and `@AddPage`
+all call `OnFile` first. SOURCE-VALIDATED on both versions 2027-01-02;
+horse-webstencils 0.3.4 makes `DoOnFile` raise. RUNTIME-VALIDATED 2027-01-02:
+DUnitX `TestInclude_*` fail on the 0.3.3 source (12.2: the outside file came
+back) and pass on 0.3.4 (12.2 and 13). Gate probe 26 passes on both.
+
+On 12.2 a *literal* include name cannot start with `..` (the tokenizer stops
+early), so test traversal through a variable.
 
 ---
 
@@ -338,6 +350,8 @@ uses Web.HTTPApp;  // EWebSecurity, EWebNotAuthenticated, EWebNotAuthorized
 try
   Result := LProcessor.Content;
 except
+  // horse-webstencils 0.3.4 maps these to EHorseException: 401 not logged in,
+  // 403 wrong role (on 12.2, told apart by LProcessor.UserLoggedIn).
   {$IF CompilerVersion >= 37.0}
   on E: EWebSecurity do   // Delphi 13+: EWebNotAuthenticated or EWebNotAuthorized
     raise;

@@ -40,7 +40,8 @@
     <strong>What just happened</strong> &mdash; horse-webstencils caught the
     WebStencils login-required exception and rendered
     <code>UnauthorizedViewName</code> (default <code>unauthorized</code>)
-    with HTTP 401. This file is intentionally standalone &mdash; no
+    with HTTP 401, or HTTP 403 when you are signed in without the
+    required role. This file is intentionally standalone &mdash; no
     <code>&#64;layoutpage</code> &mdash; so the signed-out view can't leak
     links from the authenticated layout and doesn't depend on the outer
     processor's state. All WebStencils tokens in this prose are escaped

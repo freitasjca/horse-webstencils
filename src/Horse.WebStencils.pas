@@ -23,11 +23,14 @@ unit Horse.WebStencils;
 //    THorseWebStencilsView.Render(Res, 'admin', LViewData, Req, True, 'admin'); // logged-in
 //
 //  Template file resolution (@Import, @LayoutPage, @AddPage):
-//    A shared TWebStencilsEngine with RootDirectory = ViewPath is wired into
-//    every processor.  The processor's own OnFile handler takes priority and
-//    resolves relative paths against ViewPath with path-traversal containment.
-//    @AddPage / @RenderPages use the engine's RootDirectory as a fallback when
-//    they do not go through the processor OnFile chain.
+//    Every include goes through the processor's OnFile handler (DoOnFile),
+//    which resolves names against ViewPath and either supplies the text or
+//    raises EHorseException (500).  It never returns "not handled": WebStencils
+//    would then open the file with its own loader, which has no containment
+//    check.  Each Content call owns a private TWebStencilsEngine whose
+//    RootDirectory = ViewPath.
+//    To serve includes from elsewhere, assign your own AProcessor.OnFile in
+//    OnProcessorConfigure or ABeforeRender; containment is then yours to enforce.
 //
 //  Per-request customisation (helpers, extra vars, event overrides):
 //    Set the class-wide OnProcessorConfigure hook once; it is invoked on every
@@ -112,7 +115,7 @@ type
     class function  ResolveViewFile(const AViewName: string): string;
     class function  IsPathContained(const ABaseAbs, ACandidateAbs: string): Boolean;
     class function  TryRenderUnauthorizedView(const AResponse: THorseResponse;
-      const ARequest: THorseRequest): Boolean;
+      const ARequest: THorseRequest; const AStatus: THTTPStatus): Boolean;
     procedure DoOnFile(Sender: TObject; const AFilename: string;
       var AText: string; var AHandled: Boolean);
   public
@@ -153,9 +156,10 @@ type
 
     // Template name rendered when @LoginRequired triggers.  Default: 'unauthorized'.
     // If the file exists (resolved against ViewPath + DefaultExtension), Render
-    // emits HTTP 401 with that HTML body.  If the file is missing or itself
-    // fails to render, Render falls through to the standard EHorseException
-    // path (JSON "Authentication required" body — API-friendly default).
+    // emits that HTML body with HTTP 401 (not logged in) or HTTP 403 (logged
+    // in, but without the role @LoginRequired(role) asks for).  If the file is
+    // missing or itself fails to render, Render falls through to the standard
+    // EHorseException path (JSON error body — API-friendly default).
     class property UnauthorizedViewName: string
       read  FUnauthorizedViewName
       write FUnauthorizedViewName;
@@ -347,8 +351,7 @@ type
 implementation
 
 uses
-  System.Rtti,
-  System.TypInfo;
+  System.Rtti;
 
 // ── Per-request render context ────────────────────────────────────────────────
 // Holds a reference to the per-request ViewData so the OnValue fallback can
@@ -488,7 +491,13 @@ begin
   LBase := ABaseAbs;
   if (LBase <> '') and (LBase[Length(LBase)] <> TPath.DirectorySeparatorChar) then
     LBase := LBase + TPath.DirectorySeparatorChar;
+  // Ignore case only where the file system does.  On Linux /app/Views and
+  // /app/views are different directories.
+  {$IFDEF MSWINDOWS}
   Result := ACandidateAbs.StartsWith(LBase, {IgnoreCase=}True);
+  {$ELSE}
+  Result := ACandidateAbs.StartsWith(LBase, {IgnoreCase=}False);
+  {$ENDIF}
 end;
 
 class function THorseWebStencilsView.ResolveViewFile(
@@ -517,9 +526,15 @@ var
   LResolved:    string;
   LFullPath:    string;
 begin
+  // Fail closed: every path out of this handler either supplies the text or
+  // raises.  Leaving AHandled=False makes WebStencils open the file itself
+  // (DoFile(QualifyFileName(...))) with no containment check, and the name can
+  // come from request data: @Import @(query.page) is valid template syntax.
   AHandled := False;
   if AFilename = '' then
-    Exit;
+    raise EHorseException.New
+      .Status(THTTPStatus.InternalServerError)
+      .Error('WebStencils include has an empty file name');
 
   LViewPathAbs := TPath.GetFullPath(FViewPath);
 
@@ -533,10 +548,14 @@ begin
     LFullPath := TPath.GetFullPath(LResolved);
 
   if not IsPathContained(LViewPathAbs, LFullPath) then
-    Exit;
+    raise EHorseException.New
+      .Status(THTTPStatus.InternalServerError)
+      .Error(Format('WebStencils include path escapes ViewPath: %s', [AFilename]));
 
   if not TFile.Exists(LFullPath) then
-    Exit;
+    raise EHorseException.New
+      .Status(THTTPStatus.InternalServerError)
+      .Error(Format('WebStencils include not found: %s', [AFilename]));
 
   AText    := TFile.ReadAllText(LFullPath, TEncoding.UTF8);
   AHandled := True;
@@ -635,16 +654,30 @@ begin
     try
       Result := LProcessor.Content;
     except
+      on E: EHorseException do
+        raise;   // from DoOnFile or an app hook: already carries its own status
+      // 401 = not logged in, 403 = logged in without the required role.
       {$IF CompilerVersion >= 37.0}
-      on E: EWebSecurity do   // Delphi 13+: EWebNotAuthenticated or EWebNotAuthorized
+      on E: EWebNotAuthorized do
+        raise EHorseException.New
+          .Status(THTTPStatus.Forbidden)
+          .Error(Format('Insufficient role for view "%s"', [AViewName]));
+      on E: EWebSecurity do   // EWebNotAuthenticated
         raise EHorseException.New
           .Status(THTTPStatus.Unauthorized)
           .Error(Format('Authentication required for view "%s"', [AViewName]));
       {$ELSE}
+      // Delphi 12.2 raises one class for both cases.  A logged-in user can
+      // only get here through the role check.
       on E: EWebStencilsLoginRequired do
-        raise EHorseException.New
-          .Status(THTTPStatus.Unauthorized)
-          .Error(Format('Authentication required for view "%s"', [AViewName]));
+        if LProcessor.UserLoggedIn then
+          raise EHorseException.New
+            .Status(THTTPStatus.Forbidden)
+            .Error(Format('Insufficient role for view "%s"', [AViewName]))
+        else
+          raise EHorseException.New
+            .Status(THTTPStatus.Unauthorized)
+            .Error(Format('Authentication required for view "%s"', [AViewName]));
       {$IFEND}
       on E: EWebStencilsException do
         raise EHorseException.New
@@ -784,19 +817,21 @@ begin
   except
     on E: EHorseException do
     begin
-      // Only intercept the 401 case — all other EHorseExceptions (500 from
+      // Only intercept 401/403 — all other EHorseExceptions (500 from
       // template errors, other Horse-raised statuses) propagate unchanged.
-      if E.Status <> THTTPStatus.Unauthorized then
+      if (E.Status <> THTTPStatus.Unauthorized) and
+         (E.Status <> THTTPStatus.Forbidden) then
         raise;
-      if not TryRenderUnauthorizedView(AResponse, ARequest) then
-        raise;   // template missing/failed → Horse renders the original 401 JSON
+      if not TryRenderUnauthorizedView(AResponse, ARequest, E.Status) then
+        raise;   // template missing/failed → Horse renders the original JSON error
     end;
   end;
 end;
 
 class function THorseWebStencilsView.TryRenderUnauthorizedView(
   const AResponse: THorseResponse;
-  const ARequest:  THorseRequest): Boolean;
+  const ARequest:  THorseRequest;
+  const AStatus:   THTTPStatus): Boolean;
 var
   LBody: string;
 begin
@@ -820,7 +855,7 @@ begin
     // template-rendering exception, that's a worse diagnostic.
     Exit(False);
   end;
-  AResponse.Status(THTTPStatus.Unauthorized)
+  AResponse.Status(AStatus)
            .ContentType('text/html; charset=utf-8')
            .Send(LBody);
   Result := True;

@@ -85,6 +85,8 @@ cleanup() {
     fi
   fi
   rm -rf "$OUT_WSL"
+  # Planted outside views/ by probe 26.
+  if [[ -n "${GATE_SECRET:-}" ]]; then rm -f "$GATE_SECRET"; fi
 }
 trap cleanup EXIT
 
@@ -288,12 +290,13 @@ echo "PASS probe 4: /admin?logged=0 raises → 401 and the guarded content stays
 
 # --- Probe 5: @LoginRequired(role) rejects when role mismatches --------------
 HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\admin-wrongrole.html" -w '%{http_code}' "$BASE/admin?logged=1&role=user" | tr -d '\r')
-[[ "$HTTP_CODE" == "401" ]] \
-  || fail "probe 5 — GET /admin?logged=1&role=user returned HTTP $HTTP_CODE (expected 401 — logged in but wrong role, horse-webstencils returns Unauthorized)"
+# 403 since v0.3.4; v0.3.3 and older answered 401.
+[[ "$HTTP_CODE" == "403" ]] \
+  || fail "probe 5 — GET /admin?logged=1&role=user returned HTTP $HTTP_CODE (expected 403 — logged in but wrong role. A 401 means the exe was built from v0.3.3 or older)"
 if grep -q 'data-marker="admin-content"' "$OUT_WSL/admin-wrongrole.html"; then
   fail "probe 5 — wrong-role request leaked admin-marker content; role check not firing"
 fi
-echo "PASS probe 5: /admin?logged=1&role=user raises → 401 and guarded content stays hidden"
+echo "PASS probe 5: /admin?logged=1&role=user raises → 403 and guarded content stays hidden"
 
 # --- Probe 6: @LoginRequired(role) passes with the correct role --------------
 HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\admin-ok.html" -w '%{http_code}' "$BASE/admin?logged=1&role=admin" | tr -d '\r')
@@ -887,6 +890,38 @@ echo "$BODY" | grep -q 'SECOND_93a1' \
   || fail "probe 25 -- /dup-var body missing SECOND_93a1 — second AddVar marker not in rendered output."
 echo "PASS probe 25: /dup-var DuplicateBehavior=ddReplace — second AddVar overrode first"
 
+# ---------------------------------------------------------------------------
+# Probe 26: include containment (v0.3.4)
+# ---------------------------------------------------------------------------
+# import-dynamic.html runs @Import @(holder.Value) with the name taken from
+# ?file=.  A file planted beside views/ (so, outside ViewPath) must be refused
+# by DoOnFile.  Up to v0.3.3 DoOnFile declined it and WebStencils' own loader
+# then opened it and returned the secret with a 200.
+#   26a  a name inside ViewPath still renders
+#   26b  ../<planted file> -> 500 'escapes ViewPath', secret absent
+GATE_SECRET="$EXE_DIR/gate_outside_secret.html"
+# BOM: WebStencils' native loader rejects files it does not detect as UTF-8,
+# which would hide the defect when this probe runs against an old exe.
+printf '\xEF\xBB\xBF<p>OUTSIDE_SECRET_d41c7e</p>\n' > "$GATE_SECRET"
+
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\import-ok.html" -w '%{http_code}' \
+  "$BASE/import?file=slot_fragment.html" | tr -d '\r')
+[[ "$HTTP_CODE" == "200" ]] \
+  || fail "probe 26a -- GET /import?file=slot_fragment.html returned HTTP $HTTP_CODE (expected 200)."
+grep -q 'data-marker="addpage-content"' "$OUT_WSL/import-ok.html" \
+  || fail "probe 26a -- the fragment inside ViewPath did not render; 26b would prove nothing."
+
+HTTP_CODE=$(curl.exe -sS -o "$OUT_WIN\\import-escape.html" -w '%{http_code}' \
+  "$BASE/import?file=..%2Fgate_outside_secret.html" | tr -d '\r')
+if grep -q 'OUTSIDE_SECRET_d41c7e' "$OUT_WSL/import-escape.html"; then
+  fail "probe 26b -- @Import read a file OUTSIDE ViewPath (HTTP $HTTP_CODE). DoOnFile must raise, not return AHandled=False."
+fi
+[[ "$HTTP_CODE" == "500" ]] \
+  || fail "probe 26b -- escaping include returned HTTP $HTTP_CODE (expected 500)."
+grep -q 'escapes ViewPath' "$OUT_WSL/import-escape.html" \
+  || fail "probe 26b -- 500 body has no 'escapes ViewPath'; the include failed for some other reason."
+echo "PASS probe 26: @Import renders inside ViewPath and refuses ../ with 500"
+
 # --- Summary -----------------------------------------------------------------
 echo "---"
 echo "SUMMARY ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
@@ -916,5 +951,6 @@ echo "  probe 22 THorseWebStencilsSessionView.Render auth flow        : PASS"
 echo "  probe 23 OnProcessorError class property (v0.3.2)           : PASS"
 echo "  probe 24 HasVar before/after AddVar                          : PASS"
 echo "  probe 25 DuplicateBehavior=ddReplace second AddVar wins      : PASS"
+echo "  probe 26 @Import containment (inside ok, ../ refused)        : PASS"
 echo "PASS"
 exit 0

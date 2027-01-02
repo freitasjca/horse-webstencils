@@ -3,7 +3,55 @@
 All notable changes are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.4] - 2027-01-02
+
+### Security
+
+- **`@Import`, `@LayoutPage` and `@AddPage` could read files outside
+  `ViewPath`.** `DoOnFile` detected the escape but returned
+  `AHandled = False`, and WebStencils then opened the file with its own loader,
+  which has no containment check. It is exploitable when a template takes the
+  include name from request data, as in `@Import @(query.page)`. `DoOnFile` now
+  either supplies the text or raises `EHorseException` (500). Affects 0.1.0 to
+  0.3.3 on Delphi 12.2 and 13.
+- On Linux and macOS the containment check is now case-sensitive, so
+  `/app/Views` no longer counts as inside `/app/views`.
+
+### Changed
+
+- **A logged-in user without the required role now gets 403 instead of 401.**
+  `Render` sends the `UnauthorizedViewName` template for both, with the matching
+  status. Code that tests `E.Status = THTTPStatus.Unauthorized` to catch a role
+  failure must also test `THTTPStatus.Forbidden`.
+- **horse-session is no longer a dependency in `boss.json`.** It pulled in the
+  CrossSocket provider and Delphi-Cross-Socket for every user. If you use
+  `Horse.WebStencils.Session`, run
+  `boss install github.com/freitasjca/horse-session`.
+- A missing include now fails with `WebStencils include not found: <name>`
+  instead of WebStencils' own file error. Apps that relied on the native loader
+  to find includes outside `ViewPath` must assign their own `OnFile`.
+
+### Fixed
+
+- **v0.3.3 does not compile.** `Horse.WebStencils.pas` listed `System.TypInfo`
+  in both the interface and implementation `uses` clauses, which Delphi rejects.
+  Skip v0.3.3 and use this version.
+- README: the login redirect example caught exception classes that `Content` has
+  not raised since 0.2.4. Also corrected the method signatures, status table and
+  roadmap.
+
+### Tests
+
+- Gate probe 26 (include containment); probe 5 now expects 403.
+- Five DUnitX cases for includes; the two auth-failure cases now check the
+  status code, not only the exception class.
+- Delphi 12.2 and Delphi 13, Win32: DUnitX 18/18 on both; gate 26/26 on 13 and
+  23 PASS + 3 SKIP on 12.2. The include tests fail on the 0.3.3 source.
+
 ## [0.3.3] - 2026-12-31
+
+> **Broken release: does not compile.** Use 0.3.4. The gate results below came
+> from a build made before the tagged source.
 
 ### Added
 

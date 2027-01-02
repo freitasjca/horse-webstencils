@@ -197,8 +197,8 @@ begin
 
   // Admin route — drives the @LoginRequired probes.  Query params let the
   // gate script flip the session state without needing a real auth backend:
-  //   /admin?logged=0            — not logged in → EWebStencilsLoginRequired
-  //   /admin?logged=1&role=user  — logged but wrong role → EWebStencilsLoginRequired
+  //   /admin?logged=0            — not logged in → 401
+  //   /admin?logged=1&role=user  — logged but wrong role → 403
   //   /admin?logged=1&role=admin — logged + correct role → 200 with admin content
   THorse.Get('/admin',
     procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
@@ -224,6 +224,31 @@ begin
       if LView = '' then
         LView := 'about';
       THorseWebStencilsView.Render(Res, LView);
+    end);
+
+  // Include route — drives probe 26.  import-dynamic.html runs
+  // @Import @(holder.Value), so the query string picks the included file.
+  // That is exactly what an app should NOT do; it is here so the gate can
+  // prove that DoOnFile refuses a name that escapes ViewPath.
+  THorse.Get('/import',
+    procedure(Req: THorseRequest; Res: THorseResponse; Next: TNextProc)
+    var
+      LHolder:   TTextHolder;
+      LViewData: TDictionary<string, TObject>;
+    begin
+      LHolder := TTextHolder.Create;
+      try
+        LHolder.Value := Req.Query['file'];
+        LViewData := TDictionary<string, TObject>.Create;
+        try
+          LViewData.Add('holder', LHolder);
+          THorseWebStencilsView.Render(Res, 'import-dynamic', LViewData, Req);
+        finally
+          LViewData.Free;
+        end;
+      finally
+        LHolder.Free;
+      end;
     end);
 
   // Sentinel route — proves OnProcessorConfigure fires per-request.  The hook
